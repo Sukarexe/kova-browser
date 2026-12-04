@@ -1,0 +1,34 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+
+# Local SQLite databases & WebView profiles
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+webview_data/
+EBWebView/
+
+# Secrets, tokens & agent bridge runtime state
+.env
+.env.*
+cookies*
+agent-bridge.json
+*.pem
+*.key
+
+# Logs, backups & OS artifacts
+*.log
+npm-debug.log*
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary IDE / editor artifacts
+.vscode/
+.idea/

@@ -1,0 +1,74 @@
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI Variable", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color: var(--text-primary);
+}
+
+.sequoia-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.sequoia-section-header {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.sequoia-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+  cursor: default;
+}
+
+.sequoia-toolbar-btn:hover:not(:disabled) {
+  background-color: var(--tab-hover-bg);
+  color: var(--text-primary);
+}
+
+.sequoia-toolbar-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.sequoia-toolbar-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* Translucent macOS scrollbars */
+.sequoia-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sequoia-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sequoia-scroll::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.32);
+  border-radius: 9999px;
+}
+
+.sequoia-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.5);
+}

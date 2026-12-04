@@ -1,0 +1,348 @@
+use tauri::{window::Color, Window};
+
+#[cfg(target_os = "windows")]
+use windows::{
+    core::{s, w, PCSTR},
+    Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        },
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+                TH32CS_SNAPPROCESS,
+            },
+            LibraryLoader::{GetModuleHandleW, GetProcAddress},
+            ProcessStatus::{EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX, OSVERSIONINFOW},
+            Threading::{
+                GetCurrentProcess, GetCurrentProcessId, OpenProcess, SetProcessWorkingSetSize,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_VM_READ,
+            },
+        },
+        UI::{
+            Input::KeyboardAndMouse::ReleaseCapture,
+            WindowsAndMessaging::{PostMessageW, HTCAPTION, WM_NCLBUTTONDOWN},
+        },
+    },
+};
+
+#[cfg(target_os = "windows")]
+const ACCENT_DISABLED: i32 = 0;
+#[cfg(target_os = "windows")]
+const ACCENT_ENABLE_BLURBEHIND: i32 = 3;
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct AccentPolicy {
+    accent_state: i32,
+    accent_flags: i32,
+    gradient_color: u32,
+    animation_id: i32,
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct WindowCompositionAttribData {
+    attrib: i32,
+    pv_data: *mut core::ffi::c_void,
+    cb_data: usize,
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn set_win10_accent(hwnd: HWND, accent_state: i32, abgr_color: u32) {
+    let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else {
+        return;
+    };
+    let Some(proc_addr) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else {
+        return;
+    };
+
+    type FnSetWca = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
+    let func: FnSetWca = std::mem::transmute(proc_addr);
+
+    let mut policy = AccentPolicy {
+        accent_state,
+        accent_flags: if accent_state == ACCENT_DISABLED { 0 } else { 2 },
+        gradient_color: abgr_color,
+        animation_id: 0,
+    };
+    let mut data = WindowCompositionAttribData {
+        attrib: 19, // WCA_ACCENT_POLICY
+        pv_data: &mut policy as *mut _ as *mut core::ffi::c_void,
+        cb_data: std::mem::size_of::<AccentPolicy>(),
+    };
+    let _ = func(hwnd, &mut data);
+}
+
+pub fn windows_build_number() -> u32 {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else {
+            return 0;
+        };
+        let Some(proc_addr) = GetProcAddress(ntdll, PCSTR(c"RtlGetVersion".as_ptr() as *const u8))
+        else {
+            return 0;
+        };
+        type FnRtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+        let func: FnRtlGetVersion = std::mem::transmute(proc_addr);
+        let mut info = OSVERSIONINFOW {
+            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+            ..Default::default()
+        };
+        if func(&mut info) == 0 {
+            return info.dwBuildNumber;
+        }
+    }
+    0
+}
+
+#[allow(unused_variables)]
+pub fn start_window_drag_win32(window: &Window) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let hwnd_val = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        return window
+            .run_on_main_thread(move || unsafe {
+                let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
+                let _ = ReleaseCapture();
+                let _ = PostMessageW(
+                    Some(hwnd),
+                    WM_NCLBUTTONDOWN,
+                    WPARAM(HTCAPTION as usize),
+                    LPARAM(0),
+                );
+            })
+            .map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        window.start_dragging().map_err(|e| e.to_string())
+    }
+}
+
+#[allow(unused_variables)]
+pub fn apply_sequoia_window_effects(window: &Window, is_dark: bool, mode: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let build = windows_build_number();
+        let Ok(hwnd_raw) = window.hwnd() else {
+            return;
+        };
+        let hwnd = HWND(hwnd_raw.0);
+
+        unsafe {
+            // Sync dark mode DWM attribute for shadow & border tint
+            let dark_val: u32 = if is_dark { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &dark_val as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            if build >= 22000 {
+                // Windows 11 rounded corners
+                let corner_pref = DWMWCP_ROUND.0 as u32;
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &corner_pref as *const _ as *const _,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
+
+        let _ = window_vibrancy::clear_blur(window);
+        let _ = window_vibrancy::clear_acrylic(window);
+        let _ = window_vibrancy::clear_mica(window);
+
+        if mode == "solid" {
+            // 100% Opaque Solid Chrome: strip all DWM blur/acrylic/mica and paint solid window background
+            unsafe {
+                if build >= 22621 {
+                    let backdrop_none: u32 = 1; // DWMSBT_NONE
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_SYSTEMBACKDROP_TYPE,
+                        &backdrop_none as *const _ as *const _,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                }
+                set_win10_accent(hwnd, ACCENT_DISABLED, 0);
+            }
+            let bg = if is_dark {
+                Color(30, 30, 30, 255)
+            } else {
+                Color(245, 245, 247, 255)
+            };
+            let _ = window.set_background_color(Some(bg));
+            return;
+        }
+
+        let _ = window.set_background_color(Some(Color(0, 0, 0, 0)));
+
+        if build >= 22621 {
+            // Windows 11 22H2+ native SystemBackdrop (0 lag)
+            if mode == "strong_acrylic" {
+                let tint = if is_dark {
+                    Some((28, 28, 30, 195))
+                } else {
+                    Some((242, 242, 247, 180))
+                };
+                let _ = window_vibrancy::apply_acrylic(window, tint);
+            } else {
+                unsafe {
+                    let backdrop_type: u32 = if mode == "tabbed" { 4 } else { 2 }; // Mica / Tabbed Mica
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_SYSTEMBACKDROP_TYPE,
+                        &backdrop_type as *const _ as *const _,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                }
+            }
+        } else if build >= 22000 {
+            let _ = window_vibrancy::apply_mica(window, Some(is_dark));
+        } else {
+            // Windows 10 (< 22000): NEVER use laggy ACCENT_ENABLE_ACRYLICBLURBEHIND
+            unsafe {
+                set_win10_accent(hwnd, ACCENT_ENABLE_BLURBEHIND, 0);
+            }
+        }
+    }
+}
+
+pub fn total_system_ram_mb() -> u64 {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if GlobalMemoryStatusEx(&mut status).is_ok() {
+            return status.ullTotalPhys / (1024 * 1024);
+        }
+    }
+    8192
+}
+
+pub fn get_sequoia_ram_mb() -> f64 {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        let root_pid = GetCurrentProcessId();
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return 0.0;
+        };
+
+        let mut entries: Vec<(u32, u32)> = Vec::new();
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                entries.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snapshot);
+
+        // BFS from current PID to include all WebView2 child renderer/GPU/network processes
+        let mut pids = vec![root_pid];
+        let mut idx = 0;
+        while idx < pids.len() {
+            let parent = pids[idx];
+            idx += 1;
+            for &(pid, ppid) in &entries {
+                if ppid == parent && !pids.contains(&pid) {
+                    pids.push(pid);
+                }
+            }
+        }
+
+        let mut total_bytes: usize = 0;
+        for pid in pids {
+            if let Ok(handle) =
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid)
+            {
+                let mut pmc = PROCESS_MEMORY_COUNTERS {
+                    cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                    ..Default::default()
+                };
+                if GetProcessMemoryInfo(
+                    handle,
+                    &mut pmc,
+                    std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                )
+                .is_ok()
+                {
+                    total_bytes += pmc.WorkingSetSize;
+                }
+                let _ = windows::Win32::Foundation::CloseHandle(handle);
+            }
+        }
+
+        return (total_bytes as f64) / (1024.0 * 1024.0);
+    }
+    #[cfg(not(target_os = "windows"))]
+    0.0
+}
+
+pub fn purge_working_set() {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        let current = GetCurrentProcess();
+        let _ = EmptyWorkingSet(current);
+        let _ = SetProcessWorkingSetSize(current, usize::MAX, usize::MAX);
+
+        let root_pid = GetCurrentProcessId();
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return;
+        };
+        let mut entries: Vec<(u32, u32)> = Vec::new();
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                entries.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snapshot);
+
+        let mut pids = vec![root_pid];
+        let mut idx = 0;
+        while idx < pids.len() {
+            let parent = pids[idx];
+            idx += 1;
+            for &(pid, ppid) in &entries {
+                if ppid == parent && !pids.contains(&pid) {
+                    pids.push(pid);
+                }
+            }
+        }
+
+        for pid in pids {
+            if pid == root_pid {
+                continue;
+            }
+            if let Ok(handle) =
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, false, pid)
+            {
+                let _ = EmptyWorkingSet(handle);
+                let _ = windows::Win32::Foundation::CloseHandle(handle);
+            }
+        }
+    }
+}
