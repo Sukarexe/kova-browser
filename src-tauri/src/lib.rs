@@ -24,6 +24,32 @@ use tauri::{Emitter, Manager, WindowEvent};
 
 use crate::state::AppState;
 
+fn system_prefers_dark_mode() -> bool {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::System::Registry::{
+            RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
+        };
+        use windows_core::w;
+
+        let mut val: u32 = 1;
+        let mut size: u32 = std::mem::size_of::<u32>() as u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut val as *mut _ as *mut core::ffi::c_void),
+            Some(&mut size),
+        );
+        if status.is_ok() {
+            return val == 0;
+        }
+    }
+    false
+}
+
 fn read_saved_setting_early(key: &str) -> Option<String> {
     let base = std::env::var_os("APPDATA").map(PathBuf::from)?;
     let candidates = [
@@ -256,19 +282,60 @@ pub fn run() {
                 }
             }
 
-            let (is_dark, vibrancy_mode) = {
+            let (theme_pref, vibrancy_mode) = {
                 let db = app_state.db.lock().map_err(|e| e.to_string())?;
                 let theme = db
                     .get_setting("theme")?
-                    .unwrap_or_else(|| "light".to_string());
+                    .unwrap_or_else(|| "system".to_string());
                 let mode = db
                     .get_setting("vibrancyMode")?
                     .unwrap_or_else(|| "auto".to_string());
-                (theme == "dark", mode)
+                (theme, mode)
             };
+            let is_dark = match theme_pref.as_str() {
+                "dark" => true,
+                "light" => false,
+                _ => system_prefers_dark_mode(),
+            };
+
+            let filters_dir = app_state.app_data_dir.join("filters");
+            let has_cached_filters = fs::read_dir(&filters_dir)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("txt"))
+                })
+                .unwrap_or(false);
+
+            let initial_rules = app_state
+                .adblock
+                .read()
+                .map(|e| e.rule_count())
+                .unwrap_or(0);
+            eprintln!("[kova-adblock] Engine initialized with {initial_rules} active rules");
 
             app.manage(app_state);
             agent_bridge::spawn_bridge_server(app.handle().clone());
+
+            if !has_cached_filters {
+                let bg_app = app.handle().clone();
+                let bg_filters_dir = filters_dir.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(lines) =
+                        adblock_engine::AdblockEngine::download_filter_lists(bg_filters_dir).await
+                    {
+                        if let Some(state) = bg_app.try_state::<AppState>() {
+                            if let Ok(mut engine) = state.adblock.write() {
+                                engine.reload_from_disk();
+                                eprintln!(
+                                    "[kova-adblock] Background filter update finished ({lines} lines downloaded, {} active rules)",
+                                    engine.rule_count()
+                                );
+                            }
+                        }
+                    }
+                });
+            }
 
             if let Some(window) = app.get_window("main") {
                 window_win32::apply_sequoia_window_effects(&window, is_dark, &vibrancy_mode);

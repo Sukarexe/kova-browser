@@ -35,10 +35,14 @@ export function PrivacyPopover() {
       (activeTab.url.startsWith("http://") || activeTab.url.startsWith("https://"))
   );
   const currentDomain = isExternal && activeTab ? extractDisplayHost(activeTab.url) : null;
+  const domainLower = currentDomain?.toLowerCase() ?? "";
   const domainEnabled = currentDomain
     ? adblockStatus.globalEnabled &&
-      !adblockStatus.whitelistedDomains.includes(currentDomain.toLowerCase())
+      !adblockStatus.whitelistedDomains.some(
+        (w) => domainLower === w || domainLower.endsWith(`.${w}`)
+      )
     : adblockStatus.globalEnabled;
+  const pageBlocked = activeTab?.blockedCount ?? 0;
 
   return (
     <div
@@ -76,10 +80,12 @@ export function PrivacyPopover() {
         <div className="flex items-center justify-between">
           <div>
             <div className="text-[20px] font-bold leading-none text-[var(--text-primary)]">
-              {adblockStatus.totalBlocked}
+              {isExternal ? pageBlocked : adblockStatus.totalBlocked}
             </div>
             <div className="text-[11px] text-[var(--text-secondary)] mt-1">
-              Trackers & ads blocked
+              {isExternal
+                ? `Blocked on this page · ${adblockStatus.totalBlocked} total`
+                : "Trackers & ads blocked total"}
             </div>
           </div>
           <button

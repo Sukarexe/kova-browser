@@ -1,6 +1,6 @@
 [package]
 name = "kova-browser"
-version = "3.0.0"
+version = "1.0.1"
 description = "Kova — Fast Rust & AI Browser for Windows"
 authors = ["Kova Browser"]
 edition = "2021"

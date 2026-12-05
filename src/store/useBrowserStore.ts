@@ -681,6 +681,9 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
         omniboxOpen: false,
         pendingUrlBarFocus: false,
       }));
+      if (nextActiveId) {
+        await get().activateTab(nextActiveId);
+      }
     } catch {
       // ignore
     }

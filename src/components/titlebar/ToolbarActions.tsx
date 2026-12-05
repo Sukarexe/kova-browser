@@ -24,8 +24,12 @@ export function ToolbarLeftControls() {
   const sidebarOpen = useBrowserStore((s) => s.sidebarOpen);
   const toggleSidebar = useBrowserStore((s) => s.toggleSidebar);
   const adblockStatus = useBrowserStore((s) => s.adblockStatus);
+  const activeTab = useBrowserStore((s) =>
+    s.tabs.find((t) => t.id === s.activeTabId)
+  );
   const activePopover = useBrowserStore((s) => s.activePopover);
   const setActivePopover = useBrowserStore((s) => s.setActivePopover);
+  const pageBlocked = activeTab?.blockedCount ?? 0;
 
   return (
     <div className="flex items-center gap-1 shrink-0">
@@ -51,7 +55,7 @@ export function ToolbarLeftControls() {
 
       <button
         type="button"
-        title={`Privacy Report (${adblockStatus.totalBlocked} trackers blocked)`}
+        title={`Privacy Shield: ${pageBlocked} blocked on this page (${adblockStatus.totalBlocked} total)`}
         aria-label="Privacy Report"
         onClick={() =>
           setActivePopover(activePopover === "privacy" ? "none" : "privacy")
@@ -64,11 +68,21 @@ export function ToolbarLeftControls() {
         }
       >
         <ShieldIcon size={15} />
-        {adblockStatus.globalEnabled && adblockStatus.totalBlocked > 0 && (
+        {adblockStatus.globalEnabled && pageBlocked > 0 ? (
           <span
-            className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+            className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full text-[9px] font-bold leading-[14px] text-center text-white"
             style={{ backgroundColor: "var(--accent-blue)" }}
-          />
+          >
+            {pageBlocked > 99 ? "99+" : pageBlocked}
+          </span>
+        ) : (
+          adblockStatus.globalEnabled &&
+          adblockStatus.totalBlocked > 0 && (
+            <span
+              className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+              style={{ backgroundColor: "var(--accent-blue)" }}
+            />
+          )
         )}
       </button>
     </div>

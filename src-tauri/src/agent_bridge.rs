@@ -273,7 +273,7 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle, expected_token
             &json!({
                 "status": "ok",
                 "browser": "Kova",
-                "version": "3.0.0",
+                "version": "1.0.1",
                 "cdp_url": cdp_url,
                 "mcp_url": mcp_url
             }),
@@ -460,7 +460,7 @@ async fn handle_mcp_rpc(app: &AppHandle, rpc: Value) -> Value {
             "result": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "kova-browser-bridge", "version": "3.0.0" }
+                "serverInfo": { "name": "kova-browser-bridge", "version": "1.0.1" }
             }
         }),
         "notifications/initialized" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),

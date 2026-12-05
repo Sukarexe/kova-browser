@@ -37,13 +37,22 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml
           npm run build
 
+      - name: Extract changelog notes
+        id: changelog
+        shell: pwsh
+        run: |
+          $notes = Get-Content CHANGELOG.md -Raw
+          "notes<<EOF" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $notes | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "EOF" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Build & Upload Tauri Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "Kova Browser ${{ github.ref_name }}"
-          releaseBody: "See README.md for features, shortcuts, and installation details."
-          releaseDraft: true
+          releaseName: "Kova Browser v__VERSION__"
+          releaseBody: ${{ steps.changelog.outputs.notes }}
+          releaseDraft: false
           prerelease: false

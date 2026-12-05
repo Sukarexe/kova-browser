@@ -109,7 +109,7 @@ export function KovaAiSettings() {
       <div
         className="rounded-[10px] p-4 space-y-3 border"
         style={{
-          backgroundColor: "var(--bg-start-tile)",
+          backgroundColor: "var(--bg-card)",
           borderColor: "var(--border-subtle)",
         }}
       >
@@ -141,7 +141,7 @@ export function KovaAiSettings() {
               ? "Leave blank to keep existing DPAPI-encrypted key, or paste new AIza... key"
               : "Paste your Google AI Studio Gemini key (AIza...)"
           }
-          className="w-full px-3 py-2 rounded-[8px] text-[12.5px] bg-[var(--bg-field)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-blue)]"
+          className="w-full px-3 py-2 rounded-[8px] text-[12.5px] bg-[var(--bg-url-bar)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-blue)]"
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -152,7 +152,7 @@ export function KovaAiSettings() {
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] bg-[var(--bg-field)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none"
+              className="w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] bg-[var(--bg-url-bar)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none"
             >
               {PRESET_MODELS.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -172,7 +172,7 @@ export function KovaAiSettings() {
               value={wakeWord}
               onChange={(e) => setWakeWord(e.target.value)}
               placeholder="Jarvis"
-              className="w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] bg-[var(--bg-field)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none"
+              className="w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] bg-[var(--bg-url-bar)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none"
             />
           </label>
         </div>
@@ -183,7 +183,7 @@ export function KovaAiSettings() {
             value={customModel}
             onChange={(e) => setCustomModel(e.target.value)}
             placeholder="e.g. gemini-2.5-flash-preview-05-20"
-            className="w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] bg-[var(--bg-field)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none"
+            className="w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] bg-[var(--bg-url-bar)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none"
           />
         )}
       </div>
@@ -192,7 +192,7 @@ export function KovaAiSettings() {
       <div
         className="rounded-[10px] p-4 space-y-3 border"
         style={{
-          backgroundColor: "var(--bg-start-tile)",
+          backgroundColor: "var(--bg-card)",
           borderColor: "var(--border-subtle)",
         }}
       >
@@ -236,7 +236,7 @@ export function KovaAiSettings() {
             <select
               value={ttsVoice}
               onChange={(e) => setTtsVoice(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-[7px] text-[12px] bg-[var(--bg-field)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none"
+              className="w-full px-2.5 py-1.5 rounded-[7px] text-[12px] bg-[var(--bg-url-bar)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none"
             >
               <option value="">System Default (Auto)</option>
               {voices.map((v) => (

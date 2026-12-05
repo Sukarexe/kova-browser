@@ -54,6 +54,25 @@ const PERSISTENT_COSMETIC_ADBLOCK_JS: &str = r#"(() => {
     window.__sequoiaAdblockEnabled = true;
   }
 
+  const GENERIC_AD_CSS = `
+    .ad-banner,
+    .ad-container,
+    .ad-slot,
+    .ad-wrapper,
+    .sponsored-content,
+    [id^="google_ads_iframe"],
+    ins.adsbygoogle,
+    .adsbygoogle,
+    [data-ad-slot],
+    iframe[src*="doubleclick.net"],
+    iframe[src*="googlesyndication.com"] {
+      display: none !important;
+      visibility: hidden !important;
+      height: 0 !important;
+      min-height: 0 !important;
+    }
+  `;
+
   const YT_AD_CSS = `
     ytd-ad-slot-renderer,
     ytd-in-feed-ad-layout-renderer,
@@ -69,6 +88,9 @@ const PERSISTENT_COSMETIC_ADBLOCK_JS: &str = r#"(() => {
     #player-ads,
     ytd-merch-shelf-renderer,
     .ytp-ad-overlay-container,
+    .ytp-ad-player-overlay,
+    .ytp-ad-module,
+    .ytp-ad-message-container,
     .ytd-mealbar-promo-renderer,
     ytd-rich-item-renderer:has(ytd-ad-slot-renderer),
     ytd-rich-item-renderer:has(ad-badge-view-model),
@@ -91,6 +113,22 @@ const PERSISTENT_COSMETIC_ADBLOCK_JS: &str = r#"(() => {
     return h === 'youtube.com' || h.endsWith('.youtube.com');
   };
 
+  const ensureGenericStyle = () => {
+    if (window.__sequoiaAdblockEnabled === false) {
+      document.getElementById('sequoia-cosmetic-adblock')?.remove();
+      return;
+    }
+    const parent = document.head || document.documentElement;
+    if (!parent) return;
+    let style = document.getElementById('sequoia-cosmetic-adblock');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'sequoia-cosmetic-adblock';
+      style.textContent = GENERIC_AD_CSS;
+      parent.appendChild(style);
+    }
+  };
+
   const ensureYouTubeStyle = () => {
     if (!isYouTube()) return;
     if (window.__sequoiaAdblockEnabled === false) {
@@ -106,6 +144,40 @@ const PERSISTENT_COSMETIC_ADBLOCK_JS: &str = r#"(() => {
       style.textContent = YT_AD_CSS;
       parent.appendChild(style);
     }
+  };
+
+  const handleYouTubePlayerAds = () => {
+    if (!isYouTube() || window.__sequoiaAdblockEnabled === false) return 0;
+    const player = document.querySelector('.html5-video-player');
+    const video = document.querySelector('video.html5-main-video, #movie_player video');
+    let blocked = 0;
+
+    if (player && player.classList.contains('ad-showing')) {
+      if (video) {
+        if (!video.muted) {
+          video.dataset.kovaAdMuted = '1';
+          video.muted = true;
+        }
+        if (Number.isFinite(video.duration) && video.duration > 0.5 && video.currentTime < video.duration - 0.25) {
+          video.currentTime = video.duration;
+        }
+      }
+      const skipBtns = document.querySelectorAll('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-skip-ad-button__text');
+      skipBtns.forEach((btn) => {
+        if (typeof btn.click === 'function') btn.click();
+      });
+      if (!player.getAttribute('data-kova-ad-counted')) {
+        player.setAttribute('data-kova-ad-counted', '1');
+        blocked += 1;
+      }
+    } else {
+      if (player) player.removeAttribute('data-kova-ad-counted');
+      if (video && video.dataset.kovaAdMuted === '1') {
+        delete video.dataset.kovaAdMuted;
+        video.muted = Boolean(window.__sequoiaMuted);
+      }
+    }
+    return blocked;
   };
 
   const hideNode = (el) => {
@@ -124,10 +196,10 @@ const PERSISTENT_COSMETIC_ADBLOCK_JS: &str = r#"(() => {
 
   const scanAndCollapseAds = () => {
     if (window.__sequoiaAdblockEnabled === false) return;
+    ensureGenericStyle();
     ensureYouTubeStyle();
+    let newlyBlocked = handleYouTubePlayerAds();
     if (!isYouTube()) return;
-
-    let newlyBlocked = 0;
     const directSelectors = [
       'ytd-ad-slot-renderer',
       'ytd-in-feed-ad-layout-renderer',
@@ -184,6 +256,7 @@ const PERSISTENT_COSMETIC_ADBLOCK_JS: &str = r#"(() => {
     }, 150);
   };
 
+  ensureGenericStyle();
   ensureYouTubeStyle();
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', scheduleScan, { once: true });
@@ -205,10 +278,12 @@ const PERSISTENT_COSMETIC_ADBLOCK_JS: &str = r#"(() => {
   attachObserver();
   document.addEventListener('yt-navigate-finish', () => {
     attachObserver();
+    ensureGenericStyle();
     ensureYouTubeStyle();
     scheduleScan();
   });
   window.addEventListener('popstate', () => {
+    ensureGenericStyle();
     ensureYouTubeStyle();
     scheduleScan();
   });
@@ -218,10 +293,13 @@ const PERSISTENT_COSMETIC_ADBLOCK_JS: &str = r#"(() => {
     if (location.href !== lastHref) {
       lastHref = location.href;
       attachObserver();
+      ensureGenericStyle();
       ensureYouTubeStyle();
       scheduleScan();
+    } else if (isYouTube() && document.querySelector('.html5-video-player.ad-showing')) {
+      handleYouTubePlayerAds();
     }
-  }, 500);
+  }, 300);
 
   // Floating minimal text selection pill (Explain / Summarize / Translate)
   const ensureSelectionPill = () => {
@@ -421,23 +499,6 @@ fn escape_html(input: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn is_blockable_subresource_context(
-    ctx: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
-) -> bool {
-    use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    matches!(
-        ctx,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT
-            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE
-            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
-            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH
-            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA
-            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING
-            | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER
-    )
-}
-
-#[cfg(target_os = "windows")]
 fn is_genuine_network_error(
     status: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS,
 ) -> bool {
@@ -606,7 +667,12 @@ unsafe fn add_extension_to_core(
 }
 
 #[cfg(target_os = "windows")]
-fn attach_native_webview2_hooks(app: &AppHandle, child: &tauri::Webview, tab_id: &str) {
+fn attach_native_webview2_hooks(
+    app: &AppHandle,
+    child: &tauri::Webview,
+    tab_id: &str,
+    initial_url: Option<String>,
+) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_WEB_ERROR_STATUS,
@@ -614,9 +680,11 @@ fn attach_native_webview2_hooks(app: &AppHandle, child: &tauri::Webview, tab_id:
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
     };
     use webview2_com::{
-        take_pwstr, AcceleratorKeyPressedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
-        NavigationCompletedEventHandler, WebMessageReceivedEventHandler,
-        WebResourceRequestedEventHandler,
+        take_pwstr, AcceleratorKeyPressedEventHandler,
+        ContainsFullScreenElementChangedEventHandler, DocumentTitleChangedEventHandler,
+        HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
+        NavigationCompletedEventHandler, SourceChangedEventHandler,
+        WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
@@ -730,6 +798,7 @@ fn attach_native_webview2_hooks(app: &AppHandle, child: &tauri::Webview, tab_id:
             let app_res = app_for_com.clone();
             let tid_res = tab_id_for_com.clone();
             let env_res = env.clone();
+            let core_res = core.clone();
             let mut req_token: i64 = 0;
 
             unsafe {
@@ -742,9 +811,7 @@ fn attach_native_webview2_hooks(app: &AppHandle, child: &tauri::Webview, tab_id:
                         args.ResourceContext(&mut ctx)?;
 
                         // NEVER intercept or block main HTML document loads or redirects
-                        if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
-                            || !is_blockable_subresource_context(ctx)
-                        {
+                        if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
                             return Ok(());
                         }
 
@@ -765,13 +832,18 @@ fn attach_native_webview2_hooks(app: &AppHandle, child: &tauri::Webview, tab_id:
                             return Ok(());
                         };
 
-                        let Some(source_url) = get_last_requested_url(&state, &tid_res) else {
-                            return Ok(());
-                        };
-
-                        if AdblockEngine::is_first_party(&uri, &source_url) {
-                            return Ok(());
-                        }
+                        let source_url = get_last_requested_url(&state, &tid_res)
+                            .or_else(|| {
+                                let mut src_pwstr = PWSTR::null();
+                                if core_res.Source(&mut src_pwstr).is_ok() {
+                                    let s = take_pwstr(src_pwstr);
+                                    if s.starts_with("http://") || s.starts_with("https://") {
+                                        return Some(s);
+                                    }
+                                }
+                                None
+                            })
+                            .unwrap_or_else(|| "https://example.invalid/".to_string());
 
                         let blocked = state
                             .adblock
@@ -783,16 +855,19 @@ fn attach_native_webview2_hooks(app: &AppHandle, child: &tauri::Webview, tab_id:
                         if blocked {
                             if let Ok(resp) = env_res.CreateWebResourceResponse(
                                 None,
-                                204,
-                                w!("No Content"),
+                                403,
+                                w!("Blocked"),
                                 w!(""),
                             ) {
                                 let _ = args.SetResponse(&resp);
                             }
 
+                            eprintln!("[kova-adblock] Blocked ({req_type}) {uri}");
+
                             if let Ok(mut tabs) = state.tabs.lock() {
                                 if let Some(tab) = tabs.get_mut(&tid_res) {
                                     tab.blocked_count += 1;
+                                    emit_tab_updated(&app_res, tab);
                                 }
                             }
                             if let Some(domain) = AdblockEngine::extract_domain(&uri) {
@@ -806,6 +881,137 @@ fn attach_native_webview2_hooks(app: &AppHandle, child: &tauri::Webview, tab_id:
                         Ok(())
                     })),
                     &mut req_token,
+                );
+            }
+
+            // 1B. HTML5 Video / Fullscreen Synchronization
+            let app_fs = app_for_com.clone();
+            let core_fs = core.clone();
+            let mut fs_token: i64 = 0;
+            unsafe {
+                let _ = core.add_ContainsFullScreenElementChanged(
+                    &ContainsFullScreenElementChangedEventHandler::create(Box::new(
+                        move |_sender, _args| {
+                            let mut is_fs = BOOL(0);
+                            if core_fs.ContainsFullScreenElement(&mut is_fs).is_err() {
+                                return Ok(());
+                            }
+                            let fs = is_fs.as_bool();
+                            if let Some(state) = app_fs.try_state::<AppState>() {
+                                if let Ok(mut g) = state.html_fullscreen.lock() {
+                                    *g = fs;
+                                }
+                                if let Some(win) = app_fs.get_window("main") {
+                                    let _ = win.set_fullscreen(fs);
+                                }
+                                let _ = app_fs.emit_to("main", "html-fullscreen-changed", fs);
+                                let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
+                                let visible = state.viewport_visible.lock().map(|g| *g).unwrap_or(true);
+                                apply_safe_viewport_bounds(&app_fs, &state, &bounds, visible);
+                            }
+                            Ok(())
+                        },
+                    )),
+                    &mut fs_token,
+                );
+            }
+
+            // 1C. SPA URL Sync (SourceChanged)
+            let app_src = app_for_com.clone();
+            let tid_src = tab_id_for_com.clone();
+            let core_src = core.clone();
+            let mut src_token: i64 = 0;
+            unsafe {
+                let _ = core.add_SourceChanged(
+                    &SourceChangedEventHandler::create(Box::new(move |_sender, _args| {
+                        let mut pwstr = PWSTR::null();
+                        if core_src.Source(&mut pwstr).is_err() {
+                            return Ok(());
+                        }
+                        let new_url = take_pwstr(pwstr);
+                        if is_internal_or_error_url(&new_url)
+                            || !(new_url.starts_with("http://") || new_url.starts_with("https://"))
+                        {
+                            return Ok(());
+                        }
+                        if let Some(state) = app_src.try_state::<AppState>() {
+                            record_last_requested_url(&state, &tid_src, &new_url);
+                            let (can_go_back, can_go_forward) =
+                                update_tab_history(&state, &tid_src, &new_url, "");
+                            if let Ok(mut tabs) = state.tabs.lock() {
+                                if let Some(tab) = tabs.get_mut(&tid_src) {
+                                    if tab.url != new_url {
+                                        tab.url = new_url.clone();
+                                        tab.is_secure = new_url.starts_with("https://");
+                                        tab.can_go_back = can_go_back;
+                                        tab.can_go_forward = can_go_forward;
+                                        emit_tab_updated(&app_src, tab);
+                                    }
+                                }
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut src_token,
+                );
+            }
+
+            // 1D. Native Back/Forward State Sync (HistoryChanged)
+            let app_hist = app_for_com.clone();
+            let tid_hist = tab_id_for_com.clone();
+            let core_hist = core.clone();
+            let mut hist_token: i64 = 0;
+            unsafe {
+                let _ = core.add_HistoryChanged(
+                    &HistoryChangedEventHandler::create(Box::new(move |_sender, _args| {
+                        let mut can_back = BOOL(0);
+                        let mut can_fwd = BOOL(0);
+                        let _ = core_hist.CanGoBack(&mut can_back);
+                        let _ = core_hist.CanGoForward(&mut can_fwd);
+                        if let Some(state) = app_hist.try_state::<AppState>() {
+                            if let Ok(mut tabs) = state.tabs.lock() {
+                                if let Some(tab) = tabs.get_mut(&tid_hist) {
+                                    tab.can_go_back = can_back.as_bool();
+                                    tab.can_go_forward = can_fwd.as_bool();
+                                    emit_tab_updated(&app_hist, tab);
+                                }
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut hist_token,
+                );
+            }
+
+            // 1E. Live SPA Document Title Sync (DocumentTitleChanged)
+            let app_title = app_for_com.clone();
+            let tid_title = tab_id_for_com.clone();
+            let core_title = core.clone();
+            let mut title_token: i64 = 0;
+            unsafe {
+                let _ = core.add_DocumentTitleChanged(
+                    &DocumentTitleChangedEventHandler::create(Box::new(move |_sender, _args| {
+                        let mut pwstr = PWSTR::null();
+                        if core_title.DocumentTitle(&mut pwstr).is_err() {
+                            return Ok(());
+                        }
+                        let new_title = take_pwstr(pwstr).trim().to_string();
+                        if new_title.is_empty() || new_title.eq_ignore_ascii_case("about:blank") {
+                            return Ok(());
+                        }
+                        if let Some(state) = app_title.try_state::<AppState>() {
+                            if let Ok(mut tabs) = state.tabs.lock() {
+                                if let Some(tab) = tabs.get_mut(&tid_title) {
+                                    if tab.title != new_title {
+                                        tab.title = new_title;
+                                        emit_tab_updated(&app_title, tab);
+                                    }
+                                }
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut title_token,
                 );
             }
 
@@ -965,6 +1171,15 @@ fn attach_native_webview2_hooks(app: &AppHandle, child: &tauri::Webview, tab_id:
                 &mut key_token,
             );
         }
+
+        // 4. Navigate AFTER every COM hook/filter/script is armed so zero initial subrequests escape
+        if let Some(ref target) = initial_url {
+            if let Ok(core) = unsafe { controller.CoreWebView2() } {
+                unsafe {
+                    let _ = core.Navigate(&HSTRING::from(target.as_str()));
+                }
+            }
+        }
     });
 }
 
@@ -983,8 +1198,9 @@ pub fn spawn_tab_webview(
     let window = app
         .get_window("main")
         .ok_or_else(|| "Main window not found".to_string())?;
-    let parsed_url =
+    let _parsed_target =
         Url::parse(target_url).map_err(|e| format!("Invalid URL '{target_url}': {e}"))?;
+    let blank_url = Url::parse("about:blank").map_err(|e| format!("Invalid blank URL: {e}"))?;
 
     if let Some(state) = app.try_state::<AppState>() {
         record_last_requested_url(&state, tab_id, target_url);
@@ -999,7 +1215,7 @@ pub fn spawn_tab_webview(
     let app_dl = app.clone();
     let app_new_win = app.clone();
 
-    let mut builder = WebviewBuilder::new(tab_id, WebviewUrl::External(parsed_url))
+    let mut builder = WebviewBuilder::new(tab_id, WebviewUrl::External(blank_url))
         .incognito(is_private)
         .browser_extensions_enabled(true)
         .on_navigation(move |nav_url| {
@@ -1217,7 +1433,7 @@ pub fn spawn_tab_webview(
         None => compute_safe_bounds_with_min_y(app, 44.0, bounds),
     };
     eprintln!(
-        "[sequoia-viewport] spawn_tab_webview tab={tab_id} bounds=({safe_x:.1}, {safe_y:.1}, {safe_w:.1}, {safe_h:.1})"
+        "[kova-viewport] spawn_tab_webview tab={tab_id} bounds=({safe_x:.1}, {safe_y:.1}, {safe_w:.1}, {safe_h:.1})"
     );
     let child = window
         .add_child(
@@ -1228,7 +1444,10 @@ pub fn spawn_tab_webview(
         .map_err(|e| format!("Failed to attach child webview '{tab_id}': {e}"))?;
 
     #[cfg(target_os = "windows")]
-    attach_native_webview2_hooks(app, &child, tab_id);
+    attach_native_webview2_hooks(app, &child, tab_id, Some(target_url.to_string()));
+
+    #[cfg(not(target_os = "windows"))]
+    let _ = navigate_tab_webview(app, tab_id, target_url);
 
     Ok(())
 }
@@ -1350,18 +1569,28 @@ pub fn handle_window_resized(app: &AppHandle, physical_w: u32, physical_h: u32) 
     let lw = (physical_w as f64) / scale;
     let lh = (physical_h as f64) / scale;
 
-    let sidebar_w = state
-        .chrome_layout
-        .lock()
-        .ok()
-        .map(|l| if l.sidebar_open { 260.0 } else { 0.0 })
-        .unwrap_or(0.0);
+    let is_html_fs = state.html_fullscreen.lock().map(|g| *g).unwrap_or(false);
+    let (sidebar_w, ai_w) = if is_html_fs {
+        (0.0, 0.0)
+    } else {
+        state
+            .chrome_layout
+            .lock()
+            .ok()
+            .map(|l| {
+                (
+                    if l.sidebar_open { 260.0 } else { 0.0 },
+                    if l.ai_panel_open { 348.0 } else { 0.0 },
+                )
+            })
+            .unwrap_or((0.0, 0.0))
+    };
     let top_h = state.min_chrome_height();
 
     let bounds = ViewportBounds {
         x: sidebar_w,
         y: top_h,
-        width: (lw - sidebar_w).max(1.0),
+        width: (lw - sidebar_w - ai_w).max(1.0),
         height: (lh - top_h).max(1.0),
     };
 
@@ -1370,20 +1599,22 @@ pub fn handle_window_resized(app: &AppHandle, physical_w: u32, physical_h: u32) 
     }
 
     let visible = state.viewport_visible.lock().map(|g| *g).unwrap_or(true);
-    let is_external = state
-        .active_tab_id
-        .lock()
-        .ok()
-        .and_then(|id| {
-            id.as_ref().and_then(|tid| {
-                state
-                    .tabs
-                    .lock()
-                    .ok()
-                    .and_then(|tabs| tabs.get(tid).map(|t| t.url != "sequoia://start"))
+    let split_active = state.split_view.lock().ok().and_then(|g| g.clone()).is_some();
+    let is_external = split_active
+        || state
+            .active_tab_id
+            .lock()
+            .ok()
+            .and_then(|id| {
+                id.as_ref().and_then(|tid| {
+                    state
+                        .tabs
+                        .lock()
+                        .ok()
+                        .and_then(|tabs| tabs.get(tid).map(|t| t.url != "sequoia://start"))
+                })
             })
-        })
-        .unwrap_or(false);
+            .unwrap_or(false);
 
     apply_safe_viewport_bounds(app, &state, &bounds, visible && is_external);
 }
@@ -1518,18 +1749,44 @@ pub fn stop_tab_webview(app: &AppHandle, tab_id: &str) -> Result<(), String> {
 
 pub fn go_back_webview(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     if let Some(webview) = app.get_webview(tab_id) {
-        webview
-            .eval("window.history.back();")
-            .map_err(|e| e.to_string())?;
+        #[cfg(target_os = "windows")]
+        {
+            webview
+                .with_webview(|platform_webview| unsafe {
+                    if let Ok(core) = platform_webview.controller().CoreWebView2() {
+                        let _ = core.GoBack();
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            webview
+                .eval("window.history.back();")
+                .map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
 
 pub fn go_forward_webview(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     if let Some(webview) = app.get_webview(tab_id) {
-        webview
-            .eval("window.history.forward();")
-            .map_err(|e| e.to_string())?;
+        #[cfg(target_os = "windows")]
+        {
+            webview
+                .with_webview(|platform_webview| unsafe {
+                    if let Ok(core) = platform_webview.controller().CoreWebView2() {
+                        let _ = core.GoForward();
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            webview
+                .eval("window.history.forward();")
+                .map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }

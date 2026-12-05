@@ -180,7 +180,7 @@ pub async fn start_http_download(app: AppHandle, url: String) -> Result<Download
         .to_string();
 
     let client = reqwest::Client::builder()
-        .user_agent("Kova/3.0")
+        .user_agent("Kova/1.0.1")
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
 

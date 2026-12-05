@@ -32,6 +32,7 @@ pub struct AppState {
     pub agent_bridge_status: Arc<Mutex<AgentBridgeStatus>>,
     pub split_view: Arc<Mutex<Option<(String, String, f64)>>>,
     pub privacy_blur_enabled: Arc<Mutex<bool>>,
+    pub html_fullscreen: Arc<Mutex<bool>>,
     pub pending_ai_confirmations: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
 }
 
@@ -138,6 +139,7 @@ impl AppState {
                 tab_layout,
                 sidebar_open: false,
                 find_bar_open: false,
+                ai_panel_open: false,
             })),
             closed_tabs: Arc::new(Mutex::new(Vec::new())),
             app_data_dir,
@@ -150,6 +152,7 @@ impl AppState {
             agent_bridge_status: Arc::new(Mutex::new(initial_bridge_status)),
             split_view: Arc::new(Mutex::new(None)),
             privacy_blur_enabled: Arc::new(Mutex::new(false)),
+            html_fullscreen: Arc::new(Mutex::new(false)),
             pending_ai_confirmations: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -162,16 +165,18 @@ impl AppState {
     }
 
     pub fn min_chrome_height(&self) -> f64 {
+        if self.html_fullscreen.lock().map(|g| *g).unwrap_or(false) {
+            return 0.0;
+        }
         let layout = self.chrome_layout.lock().ok();
         let (tab_layout, find_open) = match layout {
             Some(ref l) => (l.tab_layout.as_str(), l.find_bar_open),
             None => ("separate", false),
         };
-        let base = if tab_layout == "compact" { 44.0 } else { 80.0 };
-        if find_open {
-            base + 36.0
-        } else {
-            base
-        }
+        let split_open = self.split_view.lock().map(|g| g.is_some()).unwrap_or(false);
+        let base = if tab_layout == "compact" { 52.0 } else { 84.0 };
+        let find_h = if find_open { 36.0 } else { 0.0 };
+        let split_h = if split_open { 26.0 } else { 0.0 };
+        base + find_h + split_h
     }
 }

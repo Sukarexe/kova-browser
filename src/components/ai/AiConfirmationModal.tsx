@@ -44,7 +44,7 @@ export function AiConfirmationModal() {
         <div
           className="rounded-[9px] p-3 space-y-1.5 border text-[12px]"
           style={{
-            backgroundColor: "var(--bg-start-tile)",
+            backgroundColor: "var(--bg-card)",
             borderColor: "var(--border-subtle)",
           }}
         >

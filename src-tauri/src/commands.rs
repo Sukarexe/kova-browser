@@ -50,14 +50,35 @@ fn sync_active_webview_visibility(app: &AppHandle, state: &AppState) -> Result<(
         .lock()
         .map_err(|e| e.to_string())?
         .clone();
+    let split_active = state
+        .split_view
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone();
 
-    let should_show = if let Some(ref id) = active_tab_id {
+    let should_show = if !visible {
+        false
+    } else if let Some((ref l, ref r, _)) = split_active {
         let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        visible
-            && tabs
-                .get(id)
+        let active_in_split = active_tab_id
+            .as_deref()
+            .map(|id| id == l || id == r)
+            .unwrap_or(false);
+        if active_in_split {
+            tabs.get(l).map(|t| t.url != "sequoia://start").unwrap_or(false)
+                || tabs.get(r).map(|t| t.url != "sequoia://start").unwrap_or(false)
+        } else if let Some(ref id) = active_tab_id {
+            tabs.get(id)
                 .map(|t| t.url != "sequoia://start" && !t.is_sleeping)
                 .unwrap_or(false)
+        } else {
+            false
+        }
+    } else if let Some(ref id) = active_tab_id {
+        let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
+        tabs.get(id)
+            .map(|t| t.url != "sequoia://start" && !t.is_sleeping)
+            .unwrap_or(false)
     } else {
         false
     };
@@ -219,6 +240,7 @@ pub fn set_chrome_layout(
     tab_layout: String,
     sidebar_open: bool,
     find_bar_open: bool,
+    ai_panel_open: Option<bool>,
 ) -> Result<(), String> {
     {
         let mut guard = state.chrome_layout.lock().map_err(|e| e.to_string())?;
@@ -226,6 +248,7 @@ pub fn set_chrome_layout(
             tab_layout,
             sidebar_open,
             find_bar_open,
+            ai_panel_open: ai_panel_open.unwrap_or(false),
         };
     }
     sync_active_webview_visibility(&app, &state)
@@ -517,6 +540,7 @@ pub async fn navigate_tab(
         tab.is_loading = target_url != "sequoia://start";
         tab.is_secure = target_url.starts_with("https://") || target_url.starts_with("sequoia://");
         tab.theme_color = None;
+        tab.blocked_count = 0;
         tab.last_accessed = Utc::now().timestamp();
         (tab.is_private, tab.profile_id.clone(), tab.clone())
     };
@@ -812,25 +836,50 @@ pub fn switch_profile(
         db.get_tabs(&profile_id)?
     };
 
+    let active_target = loaded_tabs
+        .iter()
+        .max_by_key(|t| t.last_accessed)
+        .map(|t| t.id.clone());
+
     {
         let mut active_profile = state.active_profile_id.lock().map_err(|e| e.to_string())?;
         *active_profile = profile_id.clone();
     }
 
+    let mut active_spawn_info: Option<(String, String, bool)> = None;
     {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         tabs.clear();
-        for t in &loaded_tabs {
-            tabs.insert(t.id.clone(), t.clone());
+        for mut t in loaded_tabs {
+            let is_target = active_target.as_deref() == Some(t.id.as_str());
+            if t.url != "sequoia://start" && !is_target {
+                t.is_sleeping = true;
+            } else if is_target {
+                t.is_sleeping = false;
+                if t.url != "sequoia://start" {
+                    active_spawn_info = Some((t.id.clone(), t.url.clone(), t.is_private));
+                }
+            }
+            tabs.insert(t.id.clone(), t);
         }
     }
 
     {
         let mut active_tab = state.active_tab_id.lock().map_err(|e| e.to_string())?;
-        *active_tab = loaded_tabs
-            .iter()
-            .max_by_key(|t| t.last_accessed)
-            .map(|t| t.id.clone());
+        *active_tab = active_target;
+    }
+
+    if let Some((tid, target_url, is_private)) = active_spawn_info {
+        let bounds = *state.viewport.lock().map_err(|e| e.to_string())?;
+        let profile_dir = webview_manager::profile_data_dir(&state.app_data_dir, &profile_id)?;
+        webview_manager::spawn_tab_webview(
+            &app,
+            &tid,
+            &target_url,
+            &bounds,
+            is_private,
+            profile_dir,
+        )?;
     }
 
     sync_active_webview_visibility(&app, &state)?;
@@ -1032,19 +1081,45 @@ pub fn get_adblock_status(state: State<'_, AppState>) -> Result<AdblockStatus, S
     })
 }
 
+fn sync_cosmetic_adblock_to_open_webviews(app: &AppHandle, state: &AppState) {
+    let tab_urls: Vec<(String, String)> = state
+        .tabs
+        .lock()
+        .ok()
+        .map(|tabs| {
+            tabs.iter()
+                .filter(|(_, t)| t.url != "sequoia://start" && !t.is_sleeping)
+                .map(|(id, t)| (id.clone(), t.url.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let Ok(engine) = state.adblock.read() else {
+        return;
+    };
+    for (tid, url) in tab_urls {
+        let script = engine.get_cosmetic_update_js(&url);
+        let _ = webview_manager::eval_in_tab_webview(app, &tid, &script);
+    }
+}
+
 #[tauri::command]
-pub fn toggle_adblock_global(state: State<'_, AppState>) -> Result<bool, String> {
+pub fn toggle_adblock_global(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
     let enabled = {
         let mut engine = state.adblock.write().map_err(|e| e.to_string())?;
         engine.toggle_global()
     };
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.set_setting("adblockEnabled", if enabled { "true" } else { "false" })?;
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_setting("adblockEnabled", if enabled { "true" } else { "false" })?;
+    }
+    sync_cosmetic_adblock_to_open_webviews(&app, &state);
     Ok(enabled)
 }
 
 #[tauri::command]
 pub fn toggle_adblock_domain(
+    app: AppHandle,
     state: State<'_, AppState>,
     domain: String,
 ) -> Result<bool, String> {
@@ -1055,8 +1130,11 @@ pub fn toggle_adblock_domain(
             .map_err(|e| e.to_string())?;
         (enabled, json)
     };
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.set_setting("adblockWhitelistedDomains", &whitelisted_json)?;
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.set_setting("adblockWhitelistedDomains", &whitelisted_json)?;
+    }
+    sync_cosmetic_adblock_to_open_webviews(&app, &state);
     Ok(enabled_for_domain)
 }
 

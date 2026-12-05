@@ -1322,9 +1322,10 @@ pub async fn import_cookies_file(
                     .get_window("main")
                     .ok_or_else(|| "Main window not found".to_string())?;
                 let label = format!("cookie-importer-{}", Uuid::new_v4());
+                let blank_url = Url::parse("about:blank").map_err(|e| e.to_string())?;
                 let builder = WebviewBuilder::new(
                     &label,
-                    WebviewUrl::External(Url::parse("about:blank").unwrap()),
+                    WebviewUrl::External(blank_url),
                 )
                 .data_directory(profile_dir);
                 let child = window

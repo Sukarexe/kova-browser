@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { AiConfirmationModal } from "./components/ai/AiConfirmationModal";
 import { KovaAiPanel } from "./components/ai/KovaAiPanel";
 import { BraveMigratorModal } from "./components/overlays/BraveMigratorModal";
@@ -46,6 +47,7 @@ export default function App() {
   );
 
   const viewportRef = useRef<HTMLDivElement>(null);
+  const [htmlFullscreen, setHtmlFullscreen] = useState(false);
 
   useEffect(() => {
     let cleanupTheme = () => {};
@@ -55,12 +57,25 @@ export default function App() {
     initialize();
     const unbind = bindEvents();
 
+    let disposed = false;
+    let unlistenFs = () => {};
+    listen<boolean>("html-fullscreen-changed", (ev) => {
+      if (!disposed) setHtmlFullscreen(Boolean(ev.payload));
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenFs = fn;
+      })
+      .catch(() => {});
+
     const onFocus = () => setWindowFocused(true);
     const onBlur = () => setWindowFocused(false);
     window.addEventListener("focus", onFocus);
     window.addEventListener("blur", onBlur);
 
     return () => {
+      disposed = true;
+      unlistenFs();
       cleanupTheme();
       unbind();
       window.removeEventListener("focus", onFocus);
@@ -74,8 +89,9 @@ export default function App() {
       tabLayout,
       sidebarOpen,
       findBarOpen,
+      aiPanelOpen,
     }).catch(() => {});
-  }, [tabLayout, sidebarOpen, findBarOpen]);
+  }, [tabLayout, sidebarOpen, findBarOpen, aiPanelOpen]);
 
   // Win32 Airspace protection: reference-counted overlay guard prevents leaked/clipped UI
   useOverlayGuard("tab-overview", tabOverviewOpen);
@@ -143,16 +159,18 @@ export default function App() {
     const onMove = (ev: MouseEvent) => {
       const rect = host.getBoundingClientRect();
       if (rect.width <= 0) return;
-      const ratio = Math.min(0.8, Math.max(0.2, (ev.clientX - rect.left) / rect.width));
+      const ratio = Math.min(0.75, Math.max(0.25, (ev.clientX - rect.left) / rect.width));
       setSplitViewRatio(ratio);
     };
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
       invoke("pop_overlay", { id: "split-drag" }).catch(() => {});
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
   };
 
   return (
@@ -162,36 +180,38 @@ export default function App() {
       data-private={activeTab?.isPrivate ? "true" : "false"}
       className="h-full w-full flex overflow-hidden"
     >
-      <Sidebar />
+      {!htmlFullscreen && <Sidebar />}
 
       <div className="flex-1 flex flex-col min-w-0 h-full">
-        <div className="relative z-[9999] shrink-0 pointer-events-auto select-none">
-          <Toolbar />
-          {tabLayout === "separate" && <SeparateTabBar />}
-          <FindInPageBar />
-          {splitView && (
-            <div
-              className="h-[26px] px-3 flex items-center justify-between text-[11px] border-b"
-              style={{
-                backgroundColor: "var(--bg-toolbar)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <span>
-                Split View Active ({Math.round(splitView.ratio * 100)}% /{" "}
-                {100 - Math.round(splitView.ratio * 100)}%) — drag center divider to resize
-              </span>
-              <button
-                type="button"
-                onClick={() => closeSplitView()}
-                className="px-2 py-0.5 rounded bg-[var(--tab-active-bg)] text-[var(--text-primary)] hover:opacity-85 font-medium"
+        {!htmlFullscreen && (
+          <div className="relative z-[9999] shrink-0 pointer-events-auto select-none">
+            <Toolbar />
+            {tabLayout === "separate" && <SeparateTabBar />}
+            <FindInPageBar />
+            {splitView && (
+              <div
+                className="h-[26px] px-3 flex items-center justify-between text-[11px] border-b"
+                style={{
+                  backgroundColor: "var(--bg-toolbar)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
               >
-                Exit Split View
-              </button>
-            </div>
-          )}
-        </div>
+                <span>
+                  Split View Active ({Math.round(splitView.ratio * 100)}% /{" "}
+                  {100 - Math.round(splitView.ratio * 100)}%) — drag center divider to resize
+                </span>
+                <button
+                  type="button"
+                  onClick={() => closeSplitView()}
+                  className="px-2 py-0.5 rounded bg-[var(--tab-active-bg)] text-[var(--text-primary)] hover:opacity-85 font-medium"
+                >
+                  Exit Split View
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         <main
           id="viewport-host"
@@ -212,7 +232,7 @@ export default function App() {
         </main>
       </div>
 
-      <KovaAiPanel />
+      {!htmlFullscreen && <KovaAiPanel />}
 
       <DownloadsPopover />
       <PrivacyPopover />

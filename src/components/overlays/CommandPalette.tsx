@@ -304,7 +304,7 @@ export function CommandPalette() {
               }
             }}
             placeholder="Type a command, jump to tab, bookmark, or ask Kova AI…"
-            className="flex-1 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] outline-none"
+            className="flex-1 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none"
           />
           <kbd className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--tab-active-bg)] text-[var(--text-secondary)]">
             ESC

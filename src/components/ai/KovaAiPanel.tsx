@@ -479,7 +479,7 @@ export function KovaAiPanel() {
           <div
             className="rounded-[8px] p-2.5 border space-y-1.5"
             style={{
-              backgroundColor: "var(--bg-start-tile)",
+              backgroundColor: "var(--bg-card)",
               borderColor: "var(--border-subtle)",
             }}
           >
@@ -602,7 +602,7 @@ export function KovaAiPanel() {
             }
           }}
           placeholder="Ask Kova AI… (Enter to send)"
-          className="flex-1 resize-none px-2.5 py-1.5 rounded-[8px] text-[12.5px] bg-[var(--bg-field)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-blue)]"
+          className="flex-1 resize-none px-2.5 py-1.5 rounded-[8px] text-[12.5px] bg-[var(--bg-url-bar)] text-[var(--text-primary)] border border-[var(--border-subtle)] outline-none focus:border-[var(--accent-blue)]"
           dir="auto"
         />
         <button

@@ -180,6 +180,8 @@ pub struct ChromeLayout {
     pub tab_layout: String,
     pub sidebar_open: bool,
     pub find_bar_open: bool,
+    #[serde(default)]
+    pub ai_panel_open: bool,
 }
 
 impl Default for ChromeLayout {
@@ -188,6 +190,7 @@ impl Default for ChromeLayout {
             tab_layout: "separate".to_string(),
             sidebar_open: false,
             find_bar_open: false,
+            ai_panel_open: false,
         }
     }
 }

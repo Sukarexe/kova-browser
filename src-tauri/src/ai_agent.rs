@@ -255,7 +255,7 @@ fn gemini_tools_schema() -> Value {
             },
             {
                 "name": "toggle_reader_mode",
-                "description": "Toggle Safari-style Reader Mode on the active tab.",
+                "description": "Toggle Kova Reader Mode on the active tab.",
                 "parameters": { "type": "OBJECT", "properties": {} }
             },
             {
@@ -1199,6 +1199,23 @@ pub fn open_split_view_internal(
     }
 
     let ratio = 0.5;
+    if let Ok(mut tabs) = state.tabs.lock() {
+        for tid in [&tab_a, &tab_b] {
+            if let Some(t) = tabs.get_mut(tid) {
+                if t.is_sleeping {
+                    t.is_sleeping = false;
+                    let _ = app.emit_to(
+                        "main",
+                        "tab-sleep-changed",
+                        crate::models::TabSleepPayload {
+                            tab_id: tid.clone(),
+                            is_sleeping: false,
+                        },
+                    );
+                }
+            }
+        }
+    }
     if let Ok(mut sv) = state.split_view.lock() {
         *sv = Some((tab_a.clone(), tab_b.clone(), ratio));
     }

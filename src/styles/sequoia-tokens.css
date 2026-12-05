@@ -1,5 +1,6 @@
 :root,
 [data-theme="light"] {
+  color-scheme: light;
   --bg-toolbar: rgba(246, 246, 246, 0.72);
   --bg-sidebar: rgba(236, 236, 236, 0.65);
   --bg-url-bar: rgba(0, 0, 0, 0.055);
@@ -20,6 +21,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg-toolbar: rgba(38, 38, 40, 0.72);
   --bg-sidebar: rgba(30, 30, 32, 0.68);
   --bg-url-bar: rgba(255, 255, 255, 0.08);
