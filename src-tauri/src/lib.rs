@@ -111,6 +111,7 @@ fn configure_webview2_startup_flags() {
         "--enable-zero-copy",
         "--enable-quic",
         "--ignore-gpu-blocklist",
+        "--enable-features=BackForwardCache,ParallelDownloading",
         "--disable-background-networking",
         "--disable-component-update",
         "--disable-default-apps",
@@ -118,6 +119,7 @@ fn configure_webview2_startup_flags() {
         "--disable-translate",
         "--disable-domain-reliability",
         "--disable-breakpad",
+        "--disable-renderer-backgrounding=false",
         "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,InterestFeedContentSuggestions",
     ]
     .into_iter()
@@ -162,6 +164,7 @@ fn configure_webview2_startup_flags() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let boot_start = std::time::Instant::now();
     configure_webview2_startup_flags();
 
     tauri::Builder::default()
@@ -190,7 +193,7 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -230,11 +233,18 @@ pub fn run() {
                 window_win32::apply_window_surface(&window, is_dark, &surface_mode);
             }
             webview_manager::attach_shell_mic_permission(app.handle());
+            eprintln!(
+                "[kova-perf] boot_to_window_ms={:.2}",
+                boot_start.elapsed().as_secs_f64() * 1000.0
+            );
 
-            // Pre-warm 0ms blank child WebView cleanly right after shell boot
+            // Delay pre-warming spare WebView pool by 800ms so initial paint is uncontended
             let app_warm = app.handle().clone();
-            let _ = app_warm.clone().run_on_main_thread(move || {
-                webview_manager::ensure_prewarmed_webview(&app_warm);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                let _ = app_warm.clone().run_on_main_thread(move || {
+                    webview_manager::ensure_prewarmed_pool(&app_warm);
+                });
             });
 
             webview_manager::spawn_background_loops(app.handle().clone());

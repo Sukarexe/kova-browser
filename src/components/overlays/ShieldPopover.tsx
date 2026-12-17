@@ -22,6 +22,7 @@ export const ShieldPopover: React.FC = () => {
   const toggleShieldGlobal = useKovaStore((s) => s.toggleShieldGlobal);
   const toggleShieldDomain = useKovaStore((s) => s.toggleShieldDomain);
   const syncShieldLists = useKovaStore((s) => s.syncShieldLists);
+  const refreshShield = useKovaStore((s) => s.refreshShield);
   const openSettings = useKovaStore((s) => s.openSettings);
   const showToast = useKovaStore((s) => s.showToast);
 
@@ -36,10 +37,11 @@ export const ShieldPopover: React.FC = () => {
 
   useEffect(() => {
     if (!open || !activeTabId) return;
+    refreshShield();
     invoke<ShieldTabReport>("get_shield_tab_report", { tabId: activeTabId })
       .then(setReport)
       .catch(() => setReport(null));
-  }, [open, activeTabId, activeTab?.blockedCount]);
+  }, [open, activeTabId, activeTab?.blockedCount, refreshShield]);
 
   if (!open) return null;
 

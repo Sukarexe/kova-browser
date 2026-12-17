@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -14,12 +16,13 @@ use tauri::{
 use url::Url;
 use uuid::Uuid;
 
+use crate::db::DbWriteOp;
 use crate::extensions;
 use crate::models::{
     DownloadItem, FindInPageResult, ScreenshotResult, SelectionActionPayload, ShieldStatsTick,
     TabHistoryEntry, TabRecord, TabSleepPayload, TabUpdatedPayload, ViewportBounds,
 };
-use crate::state::AppState;
+use crate::state::{AppState, WebViewHotMeta};
 use crate::window_win32;
 
 const METADATA_EXTRACT_JS: &str = r#"(() => {
@@ -40,8 +43,8 @@ const METADATA_EXTRACT_JS: &str = r#"(() => {
   }
 })();"#;
 
-/// Zero-CPU pure CSS cosmetic engine + strictly YouTube-scoped JSON Root Ad-Stripper + Floating Selection Pill.
-const KOVA_COSMETIC_AND_YT_JS: &str = r#"(() => {
+/// Zero-CPU pure CSS cosmetic engine + lightweight floating selection pill (zero MutationObservers).
+const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
   if (window.__kovaDocumentHooksInstalled) return;
   window.__kovaDocumentHooksInstalled = true;
   if (window.__kovaShieldEnabled === undefined) {
@@ -93,60 +96,6 @@ const KOVA_COSMETIC_AND_YT_JS: &str = r#"(() => {
   injectStyle();
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', injectStyle, { once: true });
-  }
-
-  // YouTube Root JSON Ad-Stripper (strictly gated to youtube.com — zero overhead elsewhere)
-  const host = (location.hostname || '').toLowerCase();
-  if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
-    const stripYtAds = (obj) => {
-      if (!obj || typeof obj !== 'object' || window.__kovaShieldEnabled === false) return obj;
-      try {
-        if ('adPlacements' in obj) obj.adPlacements = [];
-        if ('playerAds' in obj) obj.playerAds = [];
-        if ('adSlots' in obj) obj.adSlots = [];
-        if (obj.playerResponse && typeof obj.playerResponse === 'object') {
-          obj.playerResponse.adPlacements = [];
-          obj.playerResponse.playerAds = [];
-          obj.playerResponse.adSlots = [];
-        }
-      } catch (_) {}
-      return obj;
-    };
-
-    try {
-      if (window.ytInitialPlayerResponse) stripYtAds(window.ytInitialPlayerResponse);
-    } catch (_) {}
-
-    const origParse = JSON.parse;
-    JSON.parse = function (text, reviver) {
-      const res = origParse.call(this, text, reviver);
-      return stripYtAds(res);
-    };
-
-    if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
-      const origRespJson = Response.prototype.json;
-      Response.prototype.json = function () {
-        return origRespJson.apply(this, arguments).then((data) => stripYtAds(data));
-      };
-    }
-
-    // Passive video event fallback to skip any residual ad slot without polling
-    const trySkipResidualAd = (ev) => {
-      if (window.__kovaShieldEnabled === false) return;
-      const v = ev.target;
-      if (!v || v.tagName !== 'VIDEO') return;
-      const player = v.closest('.html5-video-player');
-      if (player && player.classList.contains('ad-showing')) {
-        v.muted = true;
-        if (Number.isFinite(v.duration) && v.duration > 0.3) {
-          v.currentTime = v.duration;
-        }
-        const skip = player.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button');
-        if (skip && typeof skip.click === 'function') skip.click();
-      }
-    };
-    document.addEventListener('play', trySkipResidualAd, true);
-    document.addEventListener('timeupdate', trySkipResidualAd, true);
   }
 
   // Floating minimal text selection pill (Explain / Summarize / Translate)
@@ -208,6 +157,62 @@ const KOVA_COSMETIC_AND_YT_JS: &str = r#"(() => {
     const pillHost = document.getElementById('kova-selection-pill-host');
     if (pillHost) pillHost.style.display = 'none';
   });
+})();"#;
+
+/// Strictly YouTube-scoped JSON Root Ad-Stripper — exits immediately on line 1 for all other hosts.
+const KOVA_YT_AD_STRIPPER_JS: &str = r#"(() => {
+  if (!/(^|\.)youtube\.com$/i.test(location.hostname)) return;
+  if (window.__kovaYtStripperInstalled) return;
+  window.__kovaYtStripperInstalled = true;
+
+  const stripYtAds = (obj) => {
+    if (!obj || typeof obj !== 'object' || window.__kovaShieldEnabled === false) return obj;
+    try {
+      if ('adPlacements' in obj) obj.adPlacements = [];
+      if ('playerAds' in obj) obj.playerAds = [];
+      if ('adSlots' in obj) obj.adSlots = [];
+      if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+        obj.playerResponse.adPlacements = [];
+        obj.playerResponse.playerAds = [];
+        obj.playerResponse.adSlots = [];
+      }
+    } catch (_) {}
+    return obj;
+  };
+
+  try {
+    if (window.ytInitialPlayerResponse) stripYtAds(window.ytInitialPlayerResponse);
+  } catch (_) {}
+
+  const origParse = JSON.parse;
+  JSON.parse = function (text, reviver) {
+    const res = origParse.call(this, text, reviver);
+    return stripYtAds(res);
+  };
+
+  if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
+    const origRespJson = Response.prototype.json;
+    Response.prototype.json = function () {
+      return origRespJson.apply(this, arguments).then((data) => stripYtAds(data));
+    };
+  }
+
+  const trySkipResidualAd = (ev) => {
+    if (window.__kovaShieldEnabled === false) return;
+    const v = ev.target;
+    if (!v || v.tagName !== 'VIDEO') return;
+    const player = v.closest('.html5-video-player');
+    if (player && player.classList.contains('ad-showing')) {
+      v.muted = true;
+      if (Number.isFinite(v.duration) && v.duration > 0.3) {
+        v.currentTime = v.duration;
+      }
+      const skip = player.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button');
+      if (skip && typeof skip.click === 'function') skip.click();
+    }
+  };
+  document.addEventListener('play', trySkipResidualAd, true);
+  document.addEventListener('timeupdate', trySkipResidualAd, true);
 })();"#;
 
 const PRIVACY_BLUR_ON_JS: &str = r#"(() => {
@@ -341,6 +346,43 @@ fn is_internal_or_error_url(url: &str) -> bool {
         || lower.contains("chromewebdata")
 }
 
+fn get_or_create_hot_meta(state: &AppState, wv_label: &str) -> WebViewHotMeta {
+    if let Ok(map) = state.webview_hot_meta.read() {
+        if let Some(m) = map.get(wv_label) {
+            return m.clone();
+        }
+    }
+    if let Ok(mut map) = state.webview_hot_meta.write() {
+        return map
+            .entry(wv_label.to_string())
+            .or_insert_with(|| {
+                Arc::new(RwLock::new((
+                    String::new(),
+                    String::new(),
+                    Arc::new(AtomicU64::new(0)),
+                )))
+            })
+            .clone();
+    }
+    Arc::new(RwLock::new((
+        String::new(),
+        String::new(),
+        Arc::new(AtomicU64::new(0)),
+    )))
+}
+
+fn update_hot_meta_for_tab(state: &AppState, wv_label: &str, tab_id: &str, page_url: &str) {
+    let counter = state.tab_counter(tab_id);
+    let slot = get_or_create_hot_meta(state, wv_label);
+    if let Ok(mut g) = slot.write() {
+        g.0.clear();
+        g.0.push_str(tab_id);
+        g.1.clear();
+        g.1.push_str(page_url);
+        g.2 = counter;
+    };
+}
+
 fn record_last_requested_url(state: &AppState, tab_id: &str, url: &str) {
     if !(url.starts_with("http://") || url.starts_with("https://")) || is_internal_or_error_url(url)
     {
@@ -348,6 +390,14 @@ fn record_last_requested_url(state: &AppState, tab_id: &str, url: &str) {
     }
     if let Ok(mut map) = state.last_requested_url.lock() {
         map.insert(tab_id.to_string(), url.to_string());
+    }
+    if let Some(lbl) = state
+        .tab_webview_labels
+        .lock()
+        .ok()
+        .and_then(|m| m.get(tab_id).cloned())
+    {
+        update_hot_meta_for_tab(state, &lbl, tab_id, url);
     }
 }
 
@@ -414,26 +464,6 @@ fn is_genuine_network_error(
             | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
             | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
     )
-}
-
-#[cfg(target_os = "windows")]
-fn map_resource_context(
-    ctx: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
-) -> &'static str {
-    use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    match ctx {
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "document",
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
-        | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "xmlhttprequest",
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
-        _ => "other",
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -559,8 +589,10 @@ fn attach_native_webview2_hooks(
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
         COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_WEB_ERROR_STATUS,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler,
@@ -584,18 +616,16 @@ fn attach_native_webview2_hooks(
 
         if let Ok(core) = unsafe { controller.CoreWebView2() } {
             if let Some(state) = app_for_com.try_state::<AppState>() {
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(exts) = db.get_extensions() {
-                        for ext in exts {
-                            if ext.enabled {
-                                unsafe {
-                                    add_extension_to_core(
-                                        &app_for_com,
-                                        &core,
-                                        ext.id.clone(),
-                                        ext.path.clone(),
-                                    );
-                                }
+                if let Ok(exts) = state.cached_extensions.read() {
+                    for ext in exts.iter() {
+                        if ext.enabled {
+                            unsafe {
+                                add_extension_to_core(
+                                    &app_for_com,
+                                    &core,
+                                    ext.id.clone(),
+                                    ext.path.clone(),
+                                );
                             }
                         }
                     }
@@ -604,7 +634,11 @@ fn attach_native_webview2_hooks(
 
             unsafe {
                 let _ = core.AddScriptToExecuteOnDocumentCreated(
-                    &HSTRING::from(KOVA_COSMETIC_AND_YT_JS),
+                    &HSTRING::from(KOVA_COSMETIC_AND_PILL_JS),
+                    None,
+                );
+                let _ = core.AddScriptToExecuteOnDocumentCreated(
+                    &HSTRING::from(KOVA_YT_AD_STRIPPER_JS),
                     None,
                 );
             }
@@ -662,88 +696,82 @@ fn attach_native_webview2_hooks(
             }
             stored_tokens.push(msg_token);
 
-            // 2. Kova Shield Native Sub-Resource Filter
+            // 2. Selective Kova Shield Native Sub-Resource Filter (NEVER ALL; 0 COM overhead on HTML/CSS/Fonts)
             unsafe {
-                let _ = core.AddWebResourceRequestedFilter(
-                    w!("*"),
-                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-                );
+                for ctx in [
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
+                ] {
+                    let _ = core.AddWebResourceRequestedFilter(w!("*"), ctx);
+                }
             }
 
-            let app_res = app_for_com.clone();
-            let lbl_res = wv_label_for_com.clone();
+            let state_ref = app_for_com.try_state::<AppState>();
+            let shield_lock_opt = state_ref.as_ref().map(|s| s.shield.clone());
+            let global_blocked_opt = state_ref.as_ref().map(|s| s.global_blocked.clone());
+            let domain_tx_opt = state_ref.as_ref().map(|s| s.blocked_domain_tx.clone());
+            let hot_meta_opt = state_ref
+                .as_ref()
+                .map(|s| get_or_create_hot_meta(s, &wv_label_for_com));
             let env_res = env.clone();
-            let core_res = core.clone();
             let mut req_token: i64 = 0;
 
-            unsafe {
-                let _ = core.add_WebResourceRequested(
-                    &WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
-                        let Some(args) = args else {
-                            return Ok(());
-                        };
-                        let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
-                        args.ResourceContext(&mut ctx)?;
+            if let (Some(shield_lock), Some(global_blocked), Some(domain_tx), Some(hot_meta)) = (
+                shield_lock_opt,
+                global_blocked_opt,
+                domain_tx_opt,
+                hot_meta_opt,
+            ) {
+                unsafe {
+                    let _ = core.add_WebResourceRequested(
+                        &WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let req = args.Request()?;
+                            let mut uri_pwstr = PWSTR::null();
+                            req.Uri(&mut uri_pwstr)?;
+                            let uri = take_pwstr(uri_pwstr);
 
-                        if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
-                            return Ok(());
-                        }
-
-                        let req = args.Request()?;
-                        let mut uri_pwstr = PWSTR::null();
-                        req.Uri(&mut uri_pwstr)?;
-                        let uri = take_pwstr(uri_pwstr);
-
-                        if !(uri.starts_with("http://") || uri.starts_with("https://"))
-                            || is_internal_or_error_url(&uri)
-                        {
-                            return Ok(());
-                        }
-
-                        let Some(state) = app_res.try_state::<AppState>() else {
-                            return Ok(());
-                        };
-                        let Some(tid) = resolve_tab_id_for_wv(&state, &lbl_res) else {
-                            return Ok(());
-                        };
-
-                        let page_url = get_last_requested_url(&state, &tid)
-                            .or_else(|| {
-                                let mut src_pwstr = PWSTR::null();
-                                if core_res.Source(&mut src_pwstr).is_ok() {
-                                    let s = take_pwstr(src_pwstr);
-                                    if s.starts_with("http://") || s.starts_with("https://") {
-                                        return Some(s);
-                                    }
-                                }
-                                None
-                            })
-                            .unwrap_or_default();
-
-                        let shield = match state.shield.read() {
-                            Ok(g) => g.clone(),
-                            Err(_) => return Ok(()),
-                        };
-
-                        let req_ctx = map_resource_context(ctx);
-                        if let Some(matched_domain) = shield.should_block(&uri, &page_url, req_ctx)
-                        {
-                            if let Ok(resp) = env_res.CreateWebResourceResponse(
-                                None,
-                                204,
-                                w!("No Content"),
-                                w!(""),
-                            ) {
-                                let _ = args.SetResponse(&resp);
+                            if !uri.starts_with("http") {
+                                return Ok(());
                             }
-                            state.record_blocked_hit(&tid, &matched_domain);
-                            eprintln!("[kova-shield] Blocked ({req_ctx}) {uri}");
-                        }
 
-                        Ok(())
-                    })),
-                    &mut req_token,
-                );
+                            let Ok(meta_guard) = hot_meta.read() else {
+                                return Ok(());
+                            };
+                            let (ref tid, ref page_url, ref tab_counter) = *meta_guard;
+                            let Ok(shield) = shield_lock.read() else {
+                                return Ok(());
+                            };
+
+                            if let Some(matched_domain) = shield.should_block_fast(&uri, page_url) {
+                                if let Ok(resp) = env_res.CreateWebResourceResponse(
+                                    None,
+                                    204,
+                                    w!("No Content"),
+                                    w!(""),
+                                ) {
+                                    let _ = args.SetResponse(&resp);
+                                }
+                                global_blocked.fetch_add(1, Ordering::Relaxed);
+                                tab_counter.fetch_add(1, Ordering::Relaxed);
+                                if !tid.is_empty() {
+                                    let _ = domain_tx
+                                        .send((tid.clone(), matched_domain.to_ascii_lowercase()));
+                                }
+                            }
+
+                            Ok(())
+                        })),
+                        &mut req_token,
+                    );
+                }
             }
             stored_tokens.push(req_token);
 
@@ -1163,37 +1191,35 @@ fn spawn_raw_webview(
                         let _ = webview.eval(PRIVACY_BLUR_ON_JS);
                     }
 
-                    // Inject enabled Userscripts & fallback Chrome extension content scripts
-                    if let Ok(db) = state.db.lock() {
-                        if let Ok(scripts) = db.get_userscripts() {
-                            for sc in scripts {
-                                if sc.enabled
-                                    && extensions::userscript_matches(&sc.match_pattern, &page_url)
-                                {
-                                    let _ = webview.eval(format!(
-                                        "(() => {{ try {{ {} }} catch (e) {{ console.error('[kova-userscript]', e); }} }})();",
-                                        sc.code
-                                    ));
-                                }
+                    // Inject cached enabled Userscripts & fallback Chrome extension content scripts (0 SQLite locks)
+                    if let Ok(scripts) = state.cached_userscripts.read() {
+                        for sc in scripts.iter() {
+                            if sc.enabled
+                                && extensions::userscript_matches(&sc.match_pattern, &page_url)
+                            {
+                                let _ = webview.eval(format!(
+                                    "(() => {{ try {{ {} }} catch (e) {{ console.error('[kova-userscript]', e); }} }})();",
+                                    sc.code
+                                ));
                             }
                         }
-                        if let Ok(exts) = db.get_extensions() {
-                            for ext in exts {
-                                if ext.enabled
-                                    && ext.webview_ext_id.is_none()
-                                    && ext.has_content_scripts
+                    }
+                    if let Ok(exts) = state.cached_extensions.read() {
+                        for ext in exts.iter() {
+                            if ext.enabled
+                                && ext.webview_ext_id.is_none()
+                                && ext.has_content_scripts
+                            {
+                                for js in
+                                    extensions::build_content_scripts_for_url(ext, &page_url)
                                 {
-                                    for js in
-                                        extensions::build_content_scripts_for_url(&ext, &page_url)
-                                    {
-                                        let _ = webview.eval(js);
-                                    }
+                                    let _ = webview.eval(js);
                                 }
                             }
                         }
                     }
 
-                    // Extract metadata & record visit
+                    // Extract metadata & queue async batched DB writes (0ms disk blocking)
                     let app_meta = app_load.clone();
                     let tid_meta = tid.clone();
                     let url_meta = page_url.clone();
@@ -1212,6 +1238,7 @@ fn spawn_raw_webview(
                         } else {
                             meta.title
                         };
+                        let blocked_now = state.tab_counter(&tid_meta).load(Ordering::Relaxed);
                         let updated_tab = state.tabs.lock().ok().and_then(|mut tabs| {
                             tabs.get_mut(&tid_meta).map(|tab| {
                                 tab.title = title.clone();
@@ -1219,22 +1246,22 @@ fn spawn_raw_webview(
                                     tab.favicon = Some(fav);
                                 }
                                 tab.theme_color = meta.theme_color.clone();
+                                tab.blocked_count = blocked_now;
                                 tab.last_accessed = Utc::now().timestamp();
                                 tab.clone()
                             })
                         });
                         if let Some(tab) = updated_tab {
-                            if let Ok(db) = state.db.lock() {
-                                let _ = db.upsert_tab(&tab);
-                                if !tab.is_private {
-                                    let _ = db.record_visit(
-                                        &tab.url,
-                                        &tab.title,
-                                        tab.favicon.as_deref(),
-                                    );
-                                }
+                            state.enqueue_db_write(DbWriteOp::UpsertTab(tab.clone()));
+                            if !tab.is_private {
+                                state.enqueue_db_write(DbWriteOp::RecordVisit {
+                                    url: tab.url.clone(),
+                                    title: tab.title.clone(),
+                                    favicon: tab.favicon.clone(),
+                                });
                             }
                             emit_tab_updated(&app_meta, &tab);
+                            emit_shield_stats_debounced(&app_meta, &state);
                         }
                     });
                 }
@@ -1262,9 +1289,7 @@ fn spawn_raw_webview(
                         if let Ok(mut active) = state.active_downloads.lock() {
                             active.insert(item.url.clone(), item.clone());
                         }
-                        if let Ok(db) = state.db.lock() {
-                            let _ = db.upsert_download(&item);
-                        }
+                        state.enqueue_db_write(DbWriteOp::UpsertDownload(item.clone()));
                     }
                     let _ = app_dl.emit_to("main", "download-updated", item);
                 }
@@ -1305,9 +1330,7 @@ fn spawn_raw_webview(
                                 .map(|d| d.started_at)
                                 .unwrap_or_else(|| Utc::now().timestamp()),
                         };
-                        if let Ok(db) = state.db.lock() {
-                            let _ = db.upsert_download(&item);
-                        }
+                        state.enqueue_db_write(DbWriteOp::UpsertDownload(item.clone()));
                         let _ = app_dl.emit_to("main", "download-updated", item);
                     }
                 }
@@ -1337,6 +1360,15 @@ fn spawn_raw_webview(
         )
         .map_err(|e| format!("Failed attaching child webview '{wv_label}': {e}"))?;
 
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut bc) = state.webview_bounds_cache.lock() {
+            bc.insert(wv_label.to_string(), (safe_x, safe_y, safe_w, safe_h));
+        }
+        if let Ok(mut vc) = state.webview_visibility_cache.lock() {
+            vc.insert(wv_label.to_string(), initial_url.is_some());
+        }
+    }
+
     if initial_url.is_none() {
         let _ = child.hide();
     }
@@ -1354,18 +1386,28 @@ fn spawn_raw_webview(
     Ok(())
 }
 
-/// Keeps 1 blank non-private WebView2 child ready in RAM so opening/navigating a new tab takes 0ms.
-pub fn ensure_prewarmed_webview(app: &AppHandle) {
+/// Keeps 1-2 blank non-private WebView2 children ready in RAM so opening/navigating a new tab takes 0ms.
+pub fn ensure_prewarmed_pool(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let already_warm = state
-        .prewarmed_label
+    let target_pool = state
+        .performance_mode
         .lock()
         .ok()
-        .and_then(|g| g.clone())
-        .filter(|lbl| app.get_webview(lbl).is_some());
-    if already_warm.is_some() {
+        .map(|m| if m.as_str() == "ultra_low_ram" { 1 } else { 2 })
+        .unwrap_or(2);
+
+    let current_len = state
+        .prewarmed_labels
+        .lock()
+        .ok()
+        .map(|mut q| {
+            q.retain(|lbl| app.get_webview(lbl).is_some());
+            q.len()
+        })
+        .unwrap_or(0);
+    if current_len >= target_pool {
         return;
     }
 
@@ -1376,10 +1418,30 @@ pub fn ensure_prewarmed_webview(app: &AppHandle) {
     let warm_label = format!("wv-warm-{}", Uuid::new_v4());
 
     if spawn_raw_webview(app, &warm_label, &bounds, false, pdir, None).is_ok() {
-        if let Ok(mut g) = state.prewarmed_label.lock() {
-            *g = Some(warm_label);
+        if let Ok(mut g) = state.prewarmed_labels.lock() {
+            g.push_back(warm_label);
         }
     }
+
+    if current_len + 1 < target_pool {
+        let app_more = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let _ = app_more.clone().run_on_main_thread(move || {
+                ensure_prewarmed_pool(&app_more);
+            });
+        });
+    }
+}
+
+fn schedule_pool_replenish(app: &AppHandle) {
+    let app_bg = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let _ = app_bg.clone().run_on_main_thread(move || {
+            ensure_prewarmed_pool(&app_bg);
+        });
+    });
 }
 
 pub fn spawn_or_claim_tab_webview(
@@ -1397,16 +1459,17 @@ pub fn spawn_or_claim_tab_webview(
     }
 
     let _ = Url::parse(target_url).map_err(|e| format!("Invalid URL '{target_url}': {e}"))?;
-    record_last_requested_url(state, tab_id, target_url);
 
-    // Non-private tabs claim the pre-warmed 0ms pool WebView when available
+    // Non-private tabs claim a pre-warmed 0ms pool WebView when available
     if !is_private {
-        let warm_opt = state
-            .prewarmed_label
-            .lock()
-            .ok()
-            .and_then(|mut g| g.take())
-            .filter(|lbl| app.get_webview(lbl).is_some());
+        let warm_opt = state.prewarmed_labels.lock().ok().and_then(|mut q| {
+            while let Some(lbl) = q.pop_front() {
+                if app.get_webview(&lbl).is_some() {
+                    return Some(lbl);
+                }
+            }
+            None
+        });
         if let Some(warm_lbl) = warm_opt {
             if let Ok(mut m) = state.tab_webview_labels.lock() {
                 m.insert(tab_id.to_string(), warm_lbl.clone());
@@ -1414,14 +1477,12 @@ pub fn spawn_or_claim_tab_webview(
             if let Ok(mut rev) = state.webview_label_to_tab.lock() {
                 rev.insert(warm_lbl.clone(), tab_id.to_string());
             }
+            update_hot_meta_for_tab(state, &warm_lbl, tab_id, target_url);
+            record_last_requested_url(state, tab_id, target_url);
             if let Some(wv) = app.get_webview(&warm_lbl) {
                 let parsed = Url::parse(target_url).map_err(|e| e.to_string())?;
                 wv.navigate(parsed).map_err(|e| e.to_string())?;
-                eprintln!("[kova-engine] Claimed 0ms pre-warmed WebView {warm_lbl} for tab {tab_id}");
-                let app_bg = app.clone();
-                let _ = app_bg.clone().run_on_main_thread(move || {
-                    ensure_prewarmed_webview(&app_bg);
-                });
+                schedule_pool_replenish(app);
                 return Ok(());
             }
         }
@@ -1435,14 +1496,13 @@ pub fn spawn_or_claim_tab_webview(
     if let Ok(mut rev) = state.webview_label_to_tab.lock() {
         rev.insert(lbl.clone(), tab_id.to_string());
     }
+    update_hot_meta_for_tab(state, &lbl, tab_id, target_url);
+    record_last_requested_url(state, tab_id, target_url);
 
     spawn_raw_webview(app, &lbl, bounds, is_private, pdir, Some(target_url.to_string()))?;
 
     if !is_private {
-        let app_bg = app.clone();
-        let _ = app_bg.clone().run_on_main_thread(move || {
-            ensure_prewarmed_webview(&app_bg);
-        });
+        schedule_pool_replenish(app);
     }
     Ok(())
 }
@@ -1456,6 +1516,15 @@ pub fn close_tab_webview(app: &AppHandle, state: &AppState, tab_id: &str) -> Res
     if let Some(lbl) = lbl_opt {
         if let Ok(mut rev) = state.webview_label_to_tab.lock() {
             rev.remove(&lbl);
+        }
+        if let Ok(mut hm) = state.webview_hot_meta.write() {
+            hm.remove(&lbl);
+        }
+        if let Ok(mut bc) = state.webview_bounds_cache.lock() {
+            bc.remove(&lbl);
+        }
+        if let Ok(mut vc) = state.webview_visibility_cache.lock() {
+            vc.remove(&lbl);
         }
         if let Ok(mut toks) = state.webview_tokens.lock() {
             toks.remove(&lbl);
@@ -1660,6 +1729,76 @@ fn compute_safe_bounds(
     compute_safe_bounds_with_min_y(app, state.min_chrome_height(), bounds)
 }
 
+#[inline]
+fn set_webview_bounds_and_visibility(
+    state: &AppState,
+    label: &str,
+    webview: &tauri::Webview,
+    bounds: Option<(f64, f64, f64, f64)>,
+    visible: bool,
+) {
+    if let Some((x, y, w, h)) = bounds {
+        let changed = {
+            let mut cache = state.webview_bounds_cache.lock().ok();
+            match cache.as_mut() {
+                Some(map) => {
+                    let prev = map.get(label).copied();
+                    let diff = match prev {
+                        Some((px, py, pw, ph)) => {
+                            (px - x).abs() >= 0.5
+                                || (py - y).abs() >= 0.5
+                                || (pw - w).abs() >= 0.5
+                                || (ph - h).abs() >= 0.5
+                        }
+                        None => true,
+                    };
+                    if diff {
+                        map.insert(label.to_string(), (x, y, w, h));
+                    }
+                    diff
+                }
+                None => true,
+            }
+        };
+        if changed {
+            let _ = webview.set_position(LogicalPosition::new(x, y));
+            let _ = webview.set_size(LogicalSize::new(w, h));
+        }
+    }
+
+    let vis_changed = {
+        let mut cache = state.webview_visibility_cache.lock().ok();
+        match cache.as_mut() {
+            Some(map) => {
+                let prev = map.get(label).copied();
+                if prev != Some(visible) {
+                    map.insert(label.to_string(), visible);
+                    true
+                } else {
+                    false
+                }
+            }
+            None => true,
+        }
+    };
+    if vis_changed {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = webview.with_webview(move |pwv| unsafe {
+                let _ = pwv.controller().SetIsVisible(visible);
+            });
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if visible {
+                let _ = webview.show();
+            } else {
+                let _ = webview.hide();
+            }
+        }
+    }
+}
+
 pub fn apply_safe_viewport_bounds(
     app: &AppHandle,
     state: &AppState,
@@ -1710,15 +1849,23 @@ pub fn apply_safe_viewport_bounds(
                     continue;
                 }
                 if left_lbl.as_deref() == Some(label.as_str()) {
-                    let _ = webview.set_position(LogicalPosition::new(safe_x, safe_y));
-                    let _ = webview.set_size(LogicalSize::new(left_w, safe_h));
-                    let _ = webview.show();
+                    set_webview_bounds_and_visibility(
+                        state,
+                        &label,
+                        &webview,
+                        Some((safe_x, safe_y, left_w, safe_h)),
+                        true,
+                    );
                 } else if right_lbl.as_deref() == Some(label.as_str()) {
-                    let _ = webview.set_position(LogicalPosition::new(right_x, safe_y));
-                    let _ = webview.set_size(LogicalSize::new(right_w, safe_h));
-                    let _ = webview.show();
+                    set_webview_bounds_and_visibility(
+                        state,
+                        &label,
+                        &webview,
+                        Some((right_x, safe_y, right_w, safe_h)),
+                        true,
+                    );
                 } else {
-                    let _ = webview.hide();
+                    set_webview_bounds_and_visibility(state, &label, &webview, None, false);
                 }
             }
             return;
@@ -1731,11 +1878,15 @@ pub fn apply_safe_viewport_bounds(
         }
         let is_active = active_wv_label.as_deref() == Some(label.as_str());
         if is_active && effective_visible && safe_w >= 100.0 && safe_h >= 100.0 {
-            let _ = webview.set_position(LogicalPosition::new(safe_x, safe_y));
-            let _ = webview.set_size(LogicalSize::new(safe_w, safe_h));
-            let _ = webview.show();
+            set_webview_bounds_and_visibility(
+                state,
+                &label,
+                &webview,
+                Some((safe_x, safe_y, safe_w, safe_h)),
+                true,
+            );
         } else {
-            let _ = webview.hide();
+            set_webview_bounds_and_visibility(state, &label, &webview, None, false);
         }
     }
 }
@@ -1810,11 +1961,12 @@ pub fn apply_privacy_blur_to_webviews(app: &AppHandle, enabled: bool) {
     } else {
         PRIVACY_BLUR_OFF_JS
     };
-    let warm = app
+    let warm: Vec<String> = app
         .try_state::<AppState>()
-        .and_then(|s| s.prewarmed_label.lock().ok().and_then(|g| g.clone()));
+        .and_then(|s| s.prewarmed_labels.lock().ok().map(|q| q.iter().cloned().collect()))
+        .unwrap_or_default();
     for (label, webview) in app.webviews() {
-        if label == "main" || warm.as_deref() == Some(label.as_str()) {
+        if label == "main" || warm.iter().any(|w| w == &label) {
             continue;
         }
         let _ = webview.eval(script);
@@ -2278,8 +2430,53 @@ pub fn remove_extension_from_webviews(app: &AppHandle, wv_ext_id: &str) {
 }
 
 // -----------------------------------------------------------------------------
-// Tab Hibernation & 500ms Batched Shield Telemetry Loops
+// Tab Hibernation, Lock-Free Blocked Domain Collector & Debounced Shield Sync
 // -----------------------------------------------------------------------------
+
+pub fn emit_shield_stats_debounced(app: &AppHandle, state: &AppState) {
+    let should_emit = state
+        .last_shield_emit
+        .lock()
+        .map(|mut last| {
+            if last.elapsed() >= Duration::from_millis(1500) {
+                *last = Instant::now();
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+    if !should_emit {
+        return;
+    }
+
+    let global_blocked = state.global_blocked.load(Ordering::Relaxed);
+    let mut tab_counts = HashMap::new();
+    if let Ok(counters) = state.tab_blocked.read() {
+        for (tid, atomic) in counters.iter() {
+            tab_counts.insert(tid.clone(), atomic.load(Ordering::Relaxed));
+        }
+    }
+    if let Ok(mut tabs) = state.tabs.lock() {
+        for (tid, cnt) in &tab_counts {
+            if let Some(t) = tabs.get_mut(tid) {
+                t.blocked_count = *cnt;
+            }
+        }
+    }
+    state.enqueue_db_write(DbWriteOp::SetSetting {
+        key: "totalBlocked".to_string(),
+        value: global_blocked.to_string(),
+    });
+    let _ = app.emit_to(
+        "main",
+        "shield-stats-tick",
+        ShieldStatsTick {
+            global_blocked,
+            tab_counts,
+        },
+    );
+}
 
 pub fn sleep_tab(app: &AppHandle, state: &AppState, tab_id: &str) -> Result<bool, String> {
     let touches_split = state
@@ -2361,46 +2558,20 @@ pub fn sleep_all_inactive_tabs(app: &AppHandle, state: &AppState) -> Result<usiz
 }
 
 pub fn spawn_background_loops(app: AppHandle) {
-    // 1. 500ms Batched Shield Counter Emitter (ZERO per-request IPC spam)
-    let app_stats = app.clone();
+    // 1. Background blocked-domain collector (zero Mutex contention on COM WebResourceRequested)
+    let app_dom = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut last_global = 0u64;
-        loop {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            let Some(state) = app_stats.try_state::<AppState>() else {
-                continue;
-            };
-            let current_global = state.global_blocked.load(Ordering::Relaxed);
-            if current_global == last_global {
-                continue;
+        let mut rx_opt = app_dom
+            .try_state::<AppState>()
+            .and_then(|s| s.blocked_domain_rx.lock().ok().and_then(|mut g| g.take()));
+        let Some(mut rx) = rx_opt.take() else {
+            return;
+        };
+        while let Some((tid, domain)) = rx.recv().await {
+            if let Some(state) = app_dom.try_state::<AppState>() {
+                state.record_blocked_domain(&tid, &domain);
+                emit_shield_stats_debounced(&app_dom, &state);
             }
-            last_global = current_global;
-
-            let mut tab_counts = std::collections::HashMap::new();
-            if let Ok(counters) = state.tab_blocked.read() {
-                for (tid, atomic) in counters.iter() {
-                    let v = atomic.load(Ordering::Relaxed);
-                    tab_counts.insert(tid.clone(), v);
-                }
-            }
-            if let Ok(mut tabs) = state.tabs.lock() {
-                for (tid, cnt) in &tab_counts {
-                    if let Some(t) = tabs.get_mut(tid) {
-                        t.blocked_count = *cnt;
-                    }
-                }
-            }
-            if let Ok(db) = state.db.lock() {
-                let _ = db.set_setting("totalBlocked", &current_global.to_string());
-            }
-            let _ = app_stats.emit_to(
-                "main",
-                "shield-stats-tick",
-                ShieldStatsTick {
-                    global_blocked: current_global,
-                    tab_counts,
-                },
-            );
         }
     });
 

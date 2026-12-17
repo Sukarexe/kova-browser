@@ -2,17 +2,23 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use crate::db::Database;
+use crate::db::{spawn_db_writer, Database, DbWriteOp};
 use crate::kova_shield::KovaShield;
 use crate::models::{
-    AgentBridgeStatus, ChromeLayout, DownloadItem, TabHistoryEntry, TabRecord, ViewportBounds,
+    AgentBridgeStatus, ChromeLayout, DownloadItem, ExtensionItem, TabHistoryEntry, TabRecord,
+    UserscriptItem, ViewportBounds,
 };
 use crate::window_win32;
 
+pub type WebViewHotMeta = Arc<RwLock<(String, String, Arc<AtomicU64>)>>;
+
 pub struct AppState {
     pub db: Arc<Mutex<Database>>,
+    pub db_tx: tokio::sync::mpsc::UnboundedSender<DbWriteOp>,
+    pub blocked_domain_tx: tokio::sync::mpsc::UnboundedSender<(String, String)>,
+    pub blocked_domain_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<(String, String)>>>,
     pub app_data_dir: PathBuf,
     pub shield: Arc<RwLock<Arc<KovaShield>>>,
     pub global_blocked: Arc<AtomicU64>,
@@ -21,8 +27,14 @@ pub struct AppState {
     pub tabs: Arc<Mutex<HashMap<String, TabRecord>>>,
     pub tab_webview_labels: Arc<Mutex<HashMap<String, String>>>,
     pub webview_label_to_tab: Arc<Mutex<HashMap<String, String>>>,
-    pub prewarmed_label: Arc<Mutex<Option<String>>>,
+    pub webview_hot_meta: Arc<RwLock<HashMap<String, WebViewHotMeta>>>,
+    pub webview_bounds_cache: Arc<Mutex<HashMap<String, (f64, f64, f64, f64)>>>,
+    pub webview_visibility_cache: Arc<Mutex<HashMap<String, bool>>>,
+    pub prewarmed_labels: Arc<Mutex<VecDeque<String>>>,
     pub webview_tokens: Arc<Mutex<HashMap<String, Vec<i64>>>>,
+    pub cached_userscripts: Arc<RwLock<Vec<UserscriptItem>>>,
+    pub cached_extensions: Arc<RwLock<Vec<ExtensionItem>>>,
+    pub last_shield_emit: Arc<Mutex<Instant>>,
     pub last_requested_url: Arc<Mutex<HashMap<String, String>>>,
     pub tab_history: Arc<Mutex<HashMap<String, (Vec<TabHistoryEntry>, usize)>>>,
     pub tab_last_active: Arc<Mutex<HashMap<String, Instant>>>,
@@ -142,8 +154,17 @@ impl AppState {
             initial_tabs.insert(tab.id.clone(), tab);
         }
 
+        let initial_userscripts = db.get_userscripts().unwrap_or_default();
+        let initial_extensions = db.get_extensions().unwrap_or_default();
+        let db_tx = spawn_db_writer(db_path);
+        let (blocked_domain_tx, blocked_domain_rx) =
+            tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
+            db_tx,
+            blocked_domain_tx,
+            blocked_domain_rx: Mutex::new(Some(blocked_domain_rx)),
             app_data_dir,
             shield: Arc::new(RwLock::new(shield)),
             global_blocked: Arc::new(AtomicU64::new(saved_global_blocked)),
@@ -152,8 +173,14 @@ impl AppState {
             tabs: Arc::new(Mutex::new(initial_tabs)),
             tab_webview_labels: Arc::new(Mutex::new(HashMap::new())),
             webview_label_to_tab: Arc::new(Mutex::new(HashMap::new())),
-            prewarmed_label: Arc::new(Mutex::new(None)),
+            webview_hot_meta: Arc::new(RwLock::new(HashMap::new())),
+            webview_bounds_cache: Arc::new(Mutex::new(HashMap::new())),
+            webview_visibility_cache: Arc::new(Mutex::new(HashMap::new())),
+            prewarmed_labels: Arc::new(Mutex::new(VecDeque::with_capacity(2))),
             webview_tokens: Arc::new(Mutex::new(HashMap::new())),
+            cached_userscripts: Arc::new(RwLock::new(initial_userscripts)),
+            cached_extensions: Arc::new(RwLock::new(initial_extensions)),
+            last_shield_emit: Arc::new(Mutex::new(Instant::now() - Duration::from_secs(10))),
             last_requested_url: Arc::new(Mutex::new(initial_last_req)),
             tab_history: Arc::new(Mutex::new(HashMap::new())),
             tab_last_active: Arc::new(Mutex::new(last_active)),
@@ -181,6 +208,38 @@ impl AppState {
             agent_bridge_status: Arc::new(Mutex::new(initial_bridge_status)),
             pending_ai_confirmations: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    #[inline]
+    pub fn enqueue_db_write(&self, op: DbWriteOp) {
+        let _ = self.db_tx.send(op);
+    }
+
+    pub fn flush_db_writes(&self) {
+        let total = self.global_blocked.load(Ordering::Relaxed);
+        self.enqueue_db_write(DbWriteOp::SetSetting {
+            key: "totalBlocked".to_string(),
+            value: total.to_string(),
+        });
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if self.db_tx.send(DbWriteOp::Flush(tx)).is_ok() {
+            let _ = rx.blocking_recv();
+        }
+    }
+
+    pub fn refresh_scripts_and_extensions_cache(&self) {
+        if let Ok(db) = self.db.lock() {
+            if let Ok(scripts) = db.get_userscripts() {
+                if let Ok(mut g) = self.cached_userscripts.write() {
+                    *g = scripts;
+                }
+            }
+            if let Ok(exts) = db.get_extensions() {
+                if let Ok(mut g) = self.cached_extensions.write() {
+                    *g = exts;
+                }
+            }
+        }
     }
 
     pub fn is_overlay_active(&self) -> bool {
@@ -223,9 +282,7 @@ impl AppState {
         Arc::new(AtomicU64::new(0))
     }
 
-    pub fn record_blocked_hit(&self, tab_id: &str, domain: &str) {
-        self.global_blocked.fetch_add(1, Ordering::Relaxed);
-        self.tab_counter(tab_id).fetch_add(1, Ordering::Relaxed);
+    pub fn record_blocked_domain(&self, tab_id: &str, domain: &str) {
         if let Ok(mut map) = self.tab_blocked_domains.lock() {
             let ring = map
                 .entry(tab_id.to_string())

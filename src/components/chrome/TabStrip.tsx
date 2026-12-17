@@ -39,8 +39,7 @@ const TabItem = React.memo<TabItemProps>(
           onContextMenu(tab.id, e.clientX, e.clientY);
         }}
         title={tab.title || tab.url}
-        style={isActive ? { boxShadow: "var(--shadow-tab)" } : undefined}
-        className={`group relative flex items-center gap-1.5 h-[28px] rounded-lg px-2.5 text-[12px] transition-colors cursor-pointer shrink-0 ${
+        className={`group relative flex items-center gap-1.5 h-[28px] rounded-lg px-2.5 text-[12px] cursor-pointer shrink-0 ${
           tab.isPinned ? "w-[36px] justify-center px-1.5" : compact ? "min-w-[110px] max-w-[180px]" : "min-w-[130px] max-w-[210px]"
         } ${
           isActive

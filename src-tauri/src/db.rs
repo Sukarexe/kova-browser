@@ -1,9 +1,28 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
+
+pub enum DbWriteOp {
+    UpsertTab(TabRecord),
+    DeleteTab(String),
+    UpdateTabPositions(Vec<String>),
+    RecordVisit {
+        url: String,
+        title: String,
+        favicon: Option<String>,
+    },
+    SetSetting {
+        key: String,
+        value: String,
+    },
+    UpsertDownload(DownloadItem),
+    Flush(oneshot::Sender<()>),
+}
 
 use crate::models::{
     BookmarkItem, CredentialItem, DownloadItem, ExtensionItem, HistoryItem, QuickNote,
@@ -1223,4 +1242,110 @@ impl Database {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    pub fn apply_write_batch(&self, ops: &[DbWriteOp]) -> Result<(), String> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| e.to_string())?;
+        for op in ops {
+            let res = match op {
+                DbWriteOp::UpsertTab(tab) => self.upsert_tab(tab),
+                DbWriteOp::DeleteTab(id) => self.delete_tab(id),
+                DbWriteOp::UpdateTabPositions(ids) => self.update_tab_positions(ids),
+                DbWriteOp::RecordVisit { url, title, favicon } => {
+                    self.record_visit(url, title, favicon.as_deref())
+                }
+                DbWriteOp::SetSetting { key, value } => self.set_setting(key, value),
+                DbWriteOp::UpsertDownload(item) => self.upsert_download(item),
+                DbWriteOp::Flush(_) => Ok(()),
+            };
+            if let Err(err) = res {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                return Err(err);
+            }
+        }
+        self.conn
+            .execute_batch("COMMIT;")
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Spawns a non-blocking SQLite batch writer thread committing queued ops every 2000ms.
+pub fn spawn_db_writer(db_path: PathBuf) -> mpsc::UnboundedSender<DbWriteOp> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<DbWriteOp>();
+    std::thread::Builder::new()
+        .name("kova-db-writer".to_string())
+        .spawn(move || {
+            let Ok(conn) = Connection::open(&db_path) else {
+                return;
+            };
+            let _ = conn.execute_batch(
+                "
+                PRAGMA journal_mode = WAL;
+                PRAGMA synchronous = NORMAL;
+                PRAGMA foreign_keys = ON;
+                PRAGMA busy_timeout = 5000;
+                ",
+            );
+            let writer_db = Database { conn };
+            let mut batch: Vec<DbWriteOp> = Vec::with_capacity(64);
+            let mut last_commit = Instant::now();
+
+            loop {
+                let first = match rx.try_recv() {
+                    Ok(op) => Some(op),
+                    Err(mpsc::error::TryRecvError::Empty) => {
+                        if !batch.is_empty() && last_commit.elapsed() >= Duration::from_millis(2000)
+                        {
+                            let _ = writer_db.apply_write_batch(&batch);
+                            batch.clear();
+                            last_commit = Instant::now();
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                        None
+                    }
+                    Err(mpsc::error::TryRecvError::Disconnected) => break,
+                };
+
+                let mut flush_senders: Vec<oneshot::Sender<()>> = Vec::new();
+                if let Some(op) = first {
+                    if let DbWriteOp::Flush(ack) = op {
+                        flush_senders.push(ack);
+                    } else {
+                        batch.push(op);
+                    }
+                }
+                while let Ok(op) = rx.try_recv() {
+                    if let DbWriteOp::Flush(ack) = op {
+                        flush_senders.push(ack);
+                    } else {
+                        batch.push(op);
+                    }
+                }
+
+                if !flush_senders.is_empty()
+                    || (!batch.is_empty()
+                        && (batch.len() >= 128
+                            || last_commit.elapsed() >= Duration::from_millis(2000)))
+                {
+                    if !batch.is_empty() {
+                        let _ = writer_db.apply_write_batch(&batch);
+                        batch.clear();
+                    }
+                    last_commit = Instant::now();
+                    for ack in flush_senders {
+                        let _ = ack.send(());
+                    }
+                }
+            }
+
+            if !batch.is_empty() {
+                let _ = writer_db.apply_write_batch(&batch);
+            }
+        })
+        .ok();
+    tx
 }

@@ -176,9 +176,9 @@ export const KovaAiPanel: React.FC = () => {
               <span
                 key={idx}
                 style={{
-                  height: `${Math.max(4, Math.round(4 + audioLevel * 16 * w))}px`,
+                  transform: `scaleY(${(0.25 + audioLevel * 1.15 * w).toFixed(3)})`,
                 }}
-                className="w-1 rounded-full bg-[var(--accent)] transition-all duration-75"
+                className="w-1 h-4 rounded-full bg-[var(--accent)] origin-center transition-transform duration-75"
               />
             ))}
           </div>

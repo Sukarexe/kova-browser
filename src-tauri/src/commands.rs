@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::agent_bridge;
 use crate::ai_agent;
+use crate::db::DbWriteOp;
 use crate::default_browser;
 use crate::extensions;
 use crate::kova_shield::KovaShield;
@@ -116,7 +117,8 @@ pub fn win_toggle_maximize(window: tauri::Window) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn win_close(app: AppHandle, window: tauri::Window) -> Result<(), String> {
+pub fn win_close(app: AppHandle, state: State<'_, AppState>, window: tauri::Window) -> Result<(), String> {
+    state.flush_db_writes();
     for (label, webview) in app.webviews() {
         if label != "main" {
             let _ = webview.close();
@@ -330,6 +332,7 @@ pub async fn create_tab(
     group_id: Option<String>,
     workspace_id: Option<String>,
 ) -> Result<TabRecord, String> {
+    let t0 = Instant::now();
     let target_url = url
         .map(|u| u.trim().to_string())
         .filter(|u| !u.is_empty())
@@ -391,9 +394,7 @@ pub async fn create_tab(
         let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
         *active = Some(tab_id.clone());
     }
-    if let Ok(db) = state.db.lock() {
-        let _ = db.upsert_tab(&tab);
-    }
+    state.enqueue_db_write(DbWriteOp::UpsertTab(tab.clone()));
 
     if target_url != "kova://start" {
         webview_manager::spawn_or_claim_tab_webview(
@@ -407,6 +408,7 @@ pub async fn create_tab(
     }
 
     sync_active_webview_visibility(&app, &state)?;
+    eprintln!("[kova-perf] tab_create_ms={:.2}", t0.elapsed().as_secs_f64() * 1000.0);
     Ok(tab)
 }
 
@@ -437,9 +439,7 @@ pub fn close_tab(
     if let Ok(mut lr) = state.last_requested_url.lock() {
         lr.remove(&tab_id);
     }
-    if let Ok(db) = state.db.lock() {
-        let _ = db.delete_tab(&tab_id);
-    }
+    state.enqueue_db_write(DbWriteOp::DeleteTab(tab_id.clone()));
 
     let ws = state.active_workspace_id.lock().map_err(|e| e.to_string())?.clone();
     let next_active_id = {
@@ -486,6 +486,7 @@ pub async fn activate_tab(
     state: State<'_, AppState>,
     tab_id: String,
 ) -> Result<(), String> {
+    let t0 = Instant::now();
     let (target_url, is_private, was_sleeping) = {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         let tab = tabs
@@ -530,7 +531,9 @@ pub async fn activate_tab(
         );
     }
 
-    sync_active_webview_visibility(&app, &state)
+    let res = sync_active_webview_visibility(&app, &state);
+    eprintln!("[kova-perf] tab_switch_ms={:.2}", t0.elapsed().as_secs_f64() * 1000.0);
+    res
 }
 
 #[tauri::command]
@@ -563,9 +566,7 @@ pub async fn navigate_tab(
         (tab.is_private, tab.clone())
     };
 
-    if let Ok(db) = state.db.lock() {
-        let _ = db.upsert_tab(&updated_tab);
-    }
+    state.enqueue_db_write(DbWriteOp::UpsertTab(updated_tab.clone()));
 
     if target_url == "kova://start" {
         let touches_split = state
@@ -627,9 +628,7 @@ pub fn pin_tab(state: State<'_, AppState>, tab_id: String) -> Result<bool, Strin
         t.is_pinned = !t.is_pinned;
         t.clone()
     };
-    if let Ok(db) = state.db.lock() {
-        let _ = db.upsert_tab(&updated);
-    }
+    state.enqueue_db_write(DbWriteOp::UpsertTab(updated.clone()));
     Ok(updated.is_pinned)
 }
 
@@ -683,8 +682,8 @@ pub fn reorder_tabs(state: State<'_, AppState>, ordered_ids: Vec<String>) -> Res
             }
         }
     }
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.update_tab_positions(&ordered_ids)
+    state.enqueue_db_write(DbWriteOp::UpdateTabPositions(ordered_ids));
+    Ok(())
 }
 
 #[tauri::command]
@@ -794,8 +793,8 @@ pub fn assign_tab_to_group(
         t.group_id = group_id;
         t.clone()
     };
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.upsert_tab(&updated)
+    state.enqueue_db_write(DbWriteOp::UpsertTab(updated));
+    Ok(())
 }
 
 // =============================================================================
@@ -1053,20 +1052,32 @@ pub fn save_userscript(
     code: String,
     enabled: bool,
 ) -> Result<UserscriptItem, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.save_userscript(id.as_deref(), &name, &match_pattern, &code, enabled)
+    let saved = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.save_userscript(id.as_deref(), &name, &match_pattern, &code, enabled)?
+    };
+    state.refresh_scripts_and_extensions_cache();
+    Ok(saved)
 }
 
 #[tauri::command]
 pub fn toggle_userscript(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.toggle_userscript(&id)
+    let toggled = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.toggle_userscript(&id)?
+    };
+    state.refresh_scripts_and_extensions_cache();
+    Ok(toggled)
 }
 
 #[tauri::command]
 pub fn delete_userscript(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.delete_userscript(&id)
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.delete_userscript(&id)?;
+    }
+    state.refresh_scripts_and_extensions_cache();
+    Ok(())
 }
 
 #[tauri::command]
@@ -1089,6 +1100,7 @@ pub fn install_unpacked_extension(
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.upsert_extension(&ext)?;
     }
+    state.refresh_scripts_and_extensions_cache();
     webview_manager::load_extension_in_active_webviews(&app, &ext);
     Ok(ext)
 }
@@ -1103,6 +1115,7 @@ pub fn toggle_extension(
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.toggle_extension(&id)?
     };
+    state.refresh_scripts_and_extensions_cache();
     if let Some(ref wv_id) = updated.webview_ext_id {
         webview_manager::set_extension_enabled_in_webviews(&app, wv_id, updated.enabled);
     } else if updated.enabled {
@@ -1121,6 +1134,7 @@ pub fn remove_extension(
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.delete_extension(&id)?
     };
+    state.refresh_scripts_and_extensions_cache();
     if let Some(ext) = removed {
         if let Some(ref wv_id) = ext.webview_ext_id {
             webview_manager::remove_extension_from_webviews(&app, wv_id);
