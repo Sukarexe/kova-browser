@@ -12,7 +12,6 @@ import {
   X,
 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 import type {
   BraveDiscoveryResult,
   BraveMigrationReport,
@@ -25,8 +24,6 @@ export const BraveMigratorModal: React.FC = () => {
   const setOpen = useKovaStore((s) => s.setMigratorOpen);
   const refreshBookmarks = useKovaStore((s) => s.refreshBookmarks);
   const showToast = useKovaStore((s) => s.showToast);
-
-  useOverlayGuard("brave-migrator-modal", open);
 
   const [discovery, setDiscovery] = useState<BraveDiscoveryResult | null>(null);
   const [selectedProfile, setSelectedProfile] = useState("Default");

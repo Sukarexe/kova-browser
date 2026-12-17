@@ -1,7 +1,6 @@
 import React from "react";
 import { Copy, Moon, Pin, RotateCw, VolumeX, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 
 export const ContextMenu: React.FC = () => {
   const menu = useKovaStore((s) => s.tabContextMenu);
@@ -14,8 +13,6 @@ export const ContextMenu: React.FC = () => {
   const duplicateTab = useKovaStore((s) => s.duplicateTab);
   const sleepTab = useKovaStore((s) => s.sleepTab);
   const closeTab = useKovaStore((s) => s.closeTab);
-
-  useOverlayGuard("tab-context-menu", Boolean(menu));
 
   if (!menu) return null;
   const tab = tabs.find((t) => t.id === menu.tabId);

@@ -64,10 +64,9 @@ const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
   }
 
   const COSMETIC_CSS = `
-    .ad-banner, .ad-container, .ad-slot, .ad-wrapper, .sponsored-content,
     [id^="google_ads_iframe"], ins.adsbygoogle, .adsbygoogle, [data-ad-slot],
     iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"],
-    #onetrust-banner-sdk, #CybotCookiebotDialog, .cc-window, .cookie-consent-banner,
+    #onetrust-banner-sdk, #CybotCookiebotDialog, .cc-window,
     ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer,
     ytd-promoted-video-renderer, ytd-display-ad-renderer, ytd-banner-promo-renderer,
     ytd-action-companion-ad-renderer, ytd-companion-slot-renderer, ytd-statement-banner-renderer,
@@ -465,9 +464,7 @@ pub fn open_url_in_new_tab_immediate(app: &AppHandle, target_url: &str) {
     if let Ok(mut active) = state.active_tab_id.lock() {
         *active = Some(tab_id.clone());
     }
-    if let Ok(mut ov) = state.overlay_ids.lock() {
-        ov.clear();
-    }
+    state.set_overlay_active(false);
     state.enqueue_db_write(DbWriteOp::UpsertTab(tab));
 
     if let Err(err) =
@@ -1790,6 +1787,30 @@ fn spawn_raw_webview(
                     if let Ok(mut last_active) = state.tab_last_active.lock() {
                         last_active.insert(tid.clone(), Instant::now());
                     }
+
+                    let is_active_now = state
+                        .active_tab_id
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.clone())
+                        .as_deref()
+                        == Some(tid.as_str());
+                    if is_active_now && !state.is_overlay_active() {
+                        let app_show = app_load.clone();
+                        let lbl_show = lbl_load.clone();
+                        let _ = app_load.clone().run_on_main_thread(move || {
+                            if let Some(st) = app_show.try_state::<AppState>() {
+                                if !st.is_overlay_active() {
+                                    invalidate_webview_geometry_cache(&st, &lbl_show);
+                                    let bounds = st.viewport.lock().map(|g| *g).unwrap_or_default();
+                                    let visible = st.viewport_visible.lock().map(|g| *g).unwrap_or(true);
+                                    if visible {
+                                        apply_safe_viewport_bounds(&app_show, &st, &bounds, true);
+                                    }
+                                }
+                            }
+                        });
+                    }
                     if (zoom_level - 1.0).abs() > 0.01 {
                         let _ = webview.set_zoom(zoom_level);
                     }
@@ -2367,26 +2388,50 @@ fn compute_safe_bounds_with_min_y(
     min_y: f64,
     bounds: &ViewportBounds,
 ) -> (f64, f64, f64, f64) {
-    let is_maximized = app
-        .get_window("main")
+    let main_win = app.get_window("main");
+    let is_maximized = main_win
+        .as_ref()
         .and_then(|w| w.is_maximized().ok())
         .unwrap_or(false);
-    let safe_y = bounds.y.max(min_y);
-    let y_delta = (safe_y - bounds.y).max(0.0);
+
+    let (eff_x, eff_y, eff_w, eff_h) = if bounds.width >= 200.0 && bounds.height >= 200.0 {
+        (bounds.x, bounds.y, bounds.width, bounds.height)
+    } else {
+        let (win_w, win_h) = main_win
+            .as_ref()
+            .and_then(|w| {
+                let sz = w.inner_size().ok()?;
+                let scale = w.scale_factor().ok().unwrap_or(1.0).max(0.5);
+                Some((sz.width as f64 / scale, sz.height as f64 / scale))
+            })
+            .filter(|(w, h)| *w >= 200.0 && *h >= 200.0)
+            .unwrap_or((1280.0, 820.0));
+        let fallback_x = bounds.x.max(0.0);
+        let fallback_y = bounds.y.max(min_y);
+        (
+            fallback_x,
+            fallback_y,
+            (win_w - fallback_x).max(200.0),
+            (win_h - fallback_y).max(200.0),
+        )
+    };
+
+    let safe_y = eff_y.max(min_y);
+    let y_delta = (safe_y - eff_y).max(0.0);
 
     if is_maximized {
         (
-            bounds.x.max(0.0),
+            eff_x.max(0.0),
             safe_y,
-            bounds.width.max(100.0),
-            (bounds.height - y_delta).max(100.0),
+            eff_w.max(200.0),
+            (eff_h - y_delta).max(200.0),
         )
     } else {
         let inset = 4.0;
-        let x = bounds.x.max(inset);
-        let x_delta = (x - bounds.x).max(0.0);
-        let w = (bounds.width - x_delta - inset).max(100.0);
-        let h = (bounds.height - y_delta - inset).max(100.0);
+        let x = eff_x.max(inset);
+        let x_delta = (x - eff_x).max(0.0);
+        let w = (eff_w - x_delta - inset).max(200.0);
+        let h = (eff_h - y_delta - inset).max(200.0);
         (x, safe_y, w, h)
     }
 }
@@ -2407,6 +2452,22 @@ fn set_webview_bounds_and_visibility(
     bounds: Option<(f64, f64, f64, f64)>,
     visible: bool,
 ) {
+    let vis_changed = {
+        let mut cache = state.webview_visibility_cache.lock().ok();
+        match cache.as_mut() {
+            Some(map) => {
+                let prev = map.get(label).copied();
+                if prev != Some(visible) {
+                    map.insert(label.to_string(), visible);
+                    true
+                } else {
+                    false
+                }
+            }
+            None => true,
+        }
+    };
+
     if let Some((x, y, w, h)) = bounds {
         let changed = {
             let mut cache = state.webview_bounds_cache.lock().ok();
@@ -2430,42 +2491,45 @@ fn set_webview_bounds_and_visibility(
                 None => true,
             }
         };
-        if changed {
+        if changed || (visible && vis_changed) {
             let _ = webview.set_position(LogicalPosition::new(x, y));
             let _ = webview.set_size(LogicalSize::new(w, h));
         }
     }
 
-    let vis_changed = {
-        let mut cache = state.webview_visibility_cache.lock().ok();
-        match cache.as_mut() {
-            Some(map) => {
-                let prev = map.get(label).copied();
-                if prev != Some(visible) {
-                    map.insert(label.to_string(), visible);
-                    true
-                } else {
-                    false
-                }
-            }
-            None => true,
-        }
-    };
-    if vis_changed {
+    if visible {
+        // Ensure WRY Win32 child container HWND is shown (critical for pre-warmed tabs created hidden)
+        let _ = webview.show();
         #[cfg(target_os = "windows")]
         {
             let _ = webview.with_webview(move |pwv| unsafe {
-                let _ = pwv.controller().SetIsVisible(visible);
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::Graphics::Gdi::{
+                    InvalidateRect, RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW,
+                };
+                let ctrl = pwv.controller();
+                let _ = ctrl.SetIsVisible(true);
+                let _ = ctrl.NotifyParentWindowPositionChanged();
+                let mut parent = HWND::default();
+                if ctrl.ParentWindow(&mut parent).is_ok() && !parent.0.is_null() {
+                    let _ = InvalidateRect(Some(parent), None, false);
+                    let _ = RedrawWindow(
+                        Some(parent),
+                        None,
+                        None,
+                        RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                    );
+                }
             });
         }
-        #[cfg(not(target_os = "windows"))]
+    } else if vis_changed {
+        #[cfg(target_os = "windows")]
         {
-            if visible {
-                let _ = webview.show();
-            } else {
-                let _ = webview.hide();
-            }
+            let _ = webview.with_webview(move |pwv| unsafe {
+                let _ = pwv.controller().SetIsVisible(false);
+            });
         }
+        let _ = webview.hide();
     }
 }
 
@@ -2562,6 +2626,9 @@ pub fn apply_safe_viewport_bounds(
 }
 
 pub fn handle_window_resized(app: &AppHandle, physical_w: u32, physical_h: u32) {
+    if physical_w < 100 || physical_h < 100 {
+        return;
+    }
     let Some(window) = app.get_window("main") else {
         return;
     };

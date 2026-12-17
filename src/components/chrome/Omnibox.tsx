@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Globe, Lock, Search, Star, Bookmark } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 import type { OmniboxSuggestion } from "../../types/kova";
 
 function formatDisplayUrl(url: string): string {
@@ -27,6 +26,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
   const omniboxFocusTrigger = useKovaStore((s) => s.omniboxFocusTrigger);
   const navigateTab = useKovaStore((s) => s.navigateTab);
   const toggleCurrentBookmark = useKovaStore((s) => s.toggleCurrentBookmark);
+  const setOmniboxDropdownOpen = useKovaStore((s) => s.setOmniboxDropdownOpen);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? null,
@@ -40,7 +40,10 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
   const inputRef = useRef<HTMLInputElement>(null);
 
   const dropdownOpen = focused && suggestions.length > 0;
-  useOverlayGuard("omnibox-suggestions", dropdownOpen);
+  useEffect(() => {
+    setOmniboxDropdownOpen(dropdownOpen);
+    return () => setOmniboxDropdownOpen(false);
+  }, [dropdownOpen, setOmniboxDropdownOpen]);
 
   useEffect(() => {
     if (!focused) {
@@ -102,9 +105,9 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
       }`}
     >
       <div
-        className={`flex items-center w-full h-full rounded-lg px-2.5 gap-2 border transition-colors ${
+        className={`flex items-center w-full h-full rounded-[9px] px-2.5 gap-2 border transition-colors ${
           focused
-            ? "bg-[var(--bg-surface)] border-[var(--accent)]"
+            ? "bg-[var(--bg-surface)] border-[var(--border-focus)]"
             : "bg-[var(--bg-input)] border-[var(--border-hairline)] hover:border-[var(--border-strong)]"
         }`}
         onClick={() => {
@@ -120,7 +123,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
       >
         <span className="shrink-0 text-[var(--text-secondary)]">
           {isHttps ? (
-            <Lock className="w-3 h-3 text-[var(--shield-green)]" strokeWidth={1.8} />
+            <Lock className="w-3 h-3 text-[var(--text-secondary)]" strokeWidth={1.7} />
           ) : (
             <Search className="w-3 h-3" strokeWidth={1.7} />
           )}
@@ -186,7 +189,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
             className="shrink-0 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             {isBookmarked ? (
-              <Bookmark className="w-3.5 h-3.5 text-[var(--accent)] fill-[var(--accent)]" strokeWidth={1.6} />
+              <Bookmark className="w-3.5 h-3.5 text-[var(--text-primary)] fill-[var(--text-primary)]" strokeWidth={1.6} />
             ) : (
               <Star className="w-3.5 h-3.5" strokeWidth={1.6} />
             )}
@@ -197,7 +200,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
       {dropdownOpen && (
         <div
           style={{ boxShadow: "var(--shadow-popover)" }}
-          className="absolute left-0 right-0 top-[34px] z-[999] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] overflow-hidden py-1"
+          className="absolute left-0 right-0 top-[34px] z-[999] rounded-xl bg-[var(--bg-popover)] border border-[var(--border-popover)] overflow-hidden py-1"
         >
           {suggestions.map((item, idx) => (
             <button
@@ -208,7 +211,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
                 commitNavigation(item.url);
               }}
               className={`w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
-                idx === selectedIndex ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-hover)]"
+                idx === selectedIndex ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]/70"
               }`}
             >
               <Globe className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.6} />

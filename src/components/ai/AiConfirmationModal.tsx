@@ -1,13 +1,10 @@
 import React from "react";
 import { ShieldAlert } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 
 export const AiConfirmationModal: React.FC = () => {
   const pending = useKovaStore((s) => s.pendingAiConfirmation);
   const resolve = useKovaStore((s) => s.resolveAiConfirmation);
-
-  useOverlayGuard("ai-safety-confirm", Boolean(pending));
 
   if (!pending) return null;
 

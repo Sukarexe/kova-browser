@@ -147,32 +147,43 @@ pub fn set_window_theme(
 }
 
 // =============================================================================
-// Reference-Counted Overlay Guard & Viewport Bounds
+// Declarative Overlay Visibility Guard & Viewport Bounds
 // =============================================================================
 
 #[tauri::command]
-pub fn push_overlay(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
-    {
-        let mut guard = state.overlay_ids.lock().map_err(|e| e.to_string())?;
-        guard.insert(id);
-    }
-    sync_active_webview_visibility(&app, &state)
-}
-
-#[tauri::command]
-pub fn pop_overlay(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
-    {
-        let mut guard = state.overlay_ids.lock().map_err(|e| e.to_string())?;
-        guard.remove(&id);
+pub fn set_overlay_visible(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    visible: bool,
+) -> Result<(), String> {
+    state.set_overlay_active(visible);
+    if !visible {
+        if let Some(tid) = state.active_tab_id.lock().ok().and_then(|g| g.clone()) {
+            if let Some(lbl) = state
+                .tab_webview_labels
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&tid).cloned())
+            {
+                webview_manager::invalidate_webview_geometry_cache(&state, &lbl);
+            }
+        }
     }
     sync_active_webview_visibility(&app, &state)
 }
 
 #[tauri::command]
 pub fn clear_all_overlays(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    {
-        let mut guard = state.overlay_ids.lock().map_err(|e| e.to_string())?;
-        guard.clear();
+    state.set_overlay_active(false);
+    if let Some(tid) = state.active_tab_id.lock().ok().and_then(|g| g.clone()) {
+        if let Some(lbl) = state
+            .tab_webview_labels
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&tid).cloned())
+        {
+            webview_manager::invalidate_webview_geometry_cache(&state, &lbl);
+        }
     }
     sync_active_webview_visibility(&app, &state)
 }
@@ -394,9 +405,7 @@ pub async fn create_tab(
         let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
         *active = Some(tab_id.clone());
     }
-    if let Ok(mut ov) = state.overlay_ids.lock() {
-        ov.clear();
-    }
+    state.set_overlay_active(false);
     state.enqueue_db_write(DbWriteOp::UpsertTab(tab.clone()));
 
     if target_url != "kova://start" {
@@ -508,9 +517,7 @@ pub async fn activate_tab(
         let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
         *active = Some(tab_id.clone());
     }
-    if let Ok(mut ov) = state.overlay_ids.lock() {
-        ov.clear();
-    }
+    state.set_overlay_active(false);
     if let Some(lbl) = state
         .tab_webview_labels
         .lock()
@@ -580,9 +587,7 @@ pub async fn navigate_tab(
         (tab.is_private, tab.clone())
     };
 
-    if let Ok(mut ov) = state.overlay_ids.lock() {
-        ov.clear();
-    }
+    state.set_overlay_active(false);
     state.enqueue_db_write(DbWriteOp::UpsertTab(updated_tab.clone()));
 
     if target_url == "kova://start" {

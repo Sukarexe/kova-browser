@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -53,7 +53,7 @@ pub struct AppState {
     pub closed_tabs: Arc<Mutex<Vec<TabRecord>>>,
     pub active_tab_id: Arc<Mutex<Option<String>>>,
     pub active_workspace_id: Arc<Mutex<String>>,
-    pub overlay_ids: Arc<Mutex<HashSet<String>>>,
+    pub overlay_visible: Arc<AtomicBool>,
     pub viewport: Arc<Mutex<ViewportBounds>>,
     pub viewport_visible: Arc<Mutex<bool>>,
     pub chrome_layout: Arc<Mutex<ChromeLayout>>,
@@ -202,7 +202,7 @@ impl AppState {
             closed_tabs: Arc::new(Mutex::new(Vec::new())),
             active_tab_id: Arc::new(Mutex::new(None)),
             active_workspace_id: Arc::new(Mutex::new(active_ws)),
-            overlay_ids: Arc::new(Mutex::new(HashSet::new())),
+            overlay_visible: Arc::new(AtomicBool::new(false)),
             viewport: Arc::new(Mutex::new(ViewportBounds::default())),
             viewport_visible: Arc::new(Mutex::new(true)),
             chrome_layout: Arc::new(Mutex::new(ChromeLayout {
@@ -260,10 +260,11 @@ impl AppState {
     }
 
     pub fn is_overlay_active(&self) -> bool {
-        self.overlay_ids
-            .lock()
-            .map(|g| !g.is_empty())
-            .unwrap_or(false)
+        self.overlay_visible.load(Ordering::Acquire)
+    }
+
+    pub fn set_overlay_active(&self, active: bool) {
+        self.overlay_visible.store(active, Ordering::Release);
     }
 
     pub fn min_chrome_height(&self) -> f64 {
@@ -277,7 +278,7 @@ impl AppState {
         };
         let base = match mode {
             "compact" | "vertical" => 38.0,
-            _ => 72.0,
+            _ => 74.0,
         };
         let find_h = if find_open { 36.0 } else { 0.0 };
         let split_h = if split_open { 28.0 } else { 0.0 };

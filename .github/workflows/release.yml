@@ -32,6 +32,29 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Sync version from Git tag
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          Write-Host "Syncing release version: $ver (tag: $tag)"
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+          $pkgPath = "package.json"
+          $pkgRaw = [System.IO.File]::ReadAllText($pkgPath)
+          $pkgRaw = [regex]::Replace($pkgRaw, '("version"\s*:\s*)"[^"]+"', "`${1}`"$ver`"", 1)
+          [System.IO.File]::WriteAllText($pkgPath, $pkgRaw, $utf8NoBom)
+
+          $tauriPath = "src-tauri/tauri.conf.json"
+          $tauriRaw = [System.IO.File]::ReadAllText($tauriPath)
+          $tauriRaw = [regex]::Replace($tauriRaw, '("version"\s*:\s*)"[^"]+"', "`${1}`"$ver`"", 1)
+          [System.IO.File]::WriteAllText($tauriPath, $tauriRaw, $utf8NoBom)
+
+          $cargoPath = "src-tauri/Cargo.toml"
+          $cargoRaw = [System.IO.File]::ReadAllText($cargoPath)
+          $cargoRaw = [regex]::Replace($cargoRaw, '(?m)^version\s*=\s*"[^"]+"', "version = `"$ver`"", 1)
+          [System.IO.File]::WriteAllText($cargoPath, $cargoRaw, $utf8NoBom)
+
       - name: Run Rust unit tests & TypeScript build check
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml

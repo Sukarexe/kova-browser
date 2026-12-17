@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Bookmark, ExternalLink, History, Search, Trash2, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 
 export const BookmarksHistoryModal: React.FC = () => {
   const bookmarksOpen = useKovaStore((s) => s.bookmarksOpen);
@@ -16,7 +15,6 @@ export const BookmarksHistoryModal: React.FC = () => {
 
   const [query, setQuery] = useState("");
   const isOpen = bookmarksOpen || historyOpen;
-  useOverlayGuard("bookmarks-history-modal", isOpen);
 
   const activeMode = historyOpen ? "history" : "bookmarks";
 

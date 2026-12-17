@@ -256,8 +256,7 @@ pub fn run() {
             commands::win_toggle_fullscreen,
             commands::set_window_theme,
             // Overlays, Viewport & Launch URLs
-            commands::push_overlay,
-            commands::pop_overlay,
+            commands::set_overlay_visible,
             commands::clear_all_overlays,
             commands::set_chrome_layout,
             commands::sync_viewport_bounds,

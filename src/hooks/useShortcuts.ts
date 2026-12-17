@@ -20,7 +20,7 @@ export function useShortcuts() {
             !s.historyOpen &&
             !s.pendingAiConfirmation
           ) {
-            invoke("clear_all_overlays").catch(() => {});
+            invoke("set_overlay_visible", { visible: false }).catch(() => {});
           }
           return;
         }

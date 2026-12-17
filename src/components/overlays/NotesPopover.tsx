@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { Plus, StickyNote, Trash2 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 
 export const NotesPopover: React.FC = () => {
   const open = useKovaStore((s) => s.notesOpen);
@@ -12,8 +11,6 @@ export const NotesPopover: React.FC = () => {
 
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
-
-  useOverlayGuard("notes-popover", open);
 
   if (!open) return null;
 
@@ -32,7 +29,7 @@ export const NotesPopover: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-8 top-[40px] z-[999] w-[350px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3.5"
+        className="absolute right-8 top-[40px] z-[999] w-[350px] rounded-2xl bg-[var(--bg-popover)] border border-[var(--border-popover)] p-3.5"
       >
         <div className="flex items-center gap-2 mb-3">
           <StickyNote className="w-4 h-4 text-[var(--accent)]" />

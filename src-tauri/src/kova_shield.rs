@@ -116,26 +116,66 @@ pub fn extract_host_slice(input: &str) -> Option<&str> {
     if trimmed.is_empty() {
         return None;
     }
-    let after_scheme = match trimmed.find("://") {
-        Some(idx) => &trimmed[idx + 3..],
-        None => trimmed,
-    };
-    let end_auth = after_scheme
-        .find(|c| matches!(c, '/' | '?' | '#'))
-        .unwrap_or(after_scheme.len());
-    let mut authority = &after_scheme[..end_auth];
-    if let Some(at) = authority.rfind('@') {
-        authority = &authority[at + 1..];
-    }
-    if authority.starts_with('[') {
-        if let Some(close) = authority.find(']') {
-            authority = &authority[1..close];
+    let bytes = trimmed.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b':' && bytes[i + 1] == b'/' && bytes[i + 2] == b'/' {
+            start = i + 3;
+            break;
         }
-    } else if let Some(colon) = authority.find(':') {
-        authority = &authority[..colon];
+        if bytes[i] == b'/' || bytes[i] == b'?' || bytes[i] == b'#' {
+            break;
+        }
+        i += 1;
     }
-    let mut host = authority.trim_end_matches('.');
-    if starts_with_ascii_ci(host, "www.") {
+
+    let mut end_auth = bytes.len();
+    let mut last_at = None;
+    let mut j = start;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'/' | b'?' | b'#' => {
+                end_auth = j;
+                break;
+            }
+            b'@' => last_at = Some(j),
+            _ => {}
+        }
+        j += 1;
+    }
+
+    let mut auth_start = match last_at {
+        Some(at) => at + 1,
+        None => start,
+    };
+    let mut auth_end = end_auth;
+    if auth_start < auth_end && bytes[auth_start] == b'[' {
+        let mut k = auth_start + 1;
+        while k < auth_end {
+            if bytes[k] == b']' {
+                auth_start += 1;
+                auth_end = k;
+                break;
+            }
+            k += 1;
+        }
+    } else {
+        let mut k = auth_start;
+        while k < auth_end {
+            if bytes[k] == b':' {
+                auth_end = k;
+                break;
+            }
+            k += 1;
+        }
+    }
+
+    while auth_end > auth_start && bytes[auth_end - 1] == b'.' {
+        auth_end -= 1;
+    }
+    let mut host = &trimmed[auth_start..auth_end];
+    if host.len() >= 4 && bytes[auth_start..auth_start + 4].eq_ignore_ascii_case(b"www.") {
         host = &host[4..];
     }
     if host.is_empty() {
@@ -149,47 +189,73 @@ pub fn extract_host_slice(input: &str) -> Option<&str> {
 #[inline]
 pub fn extract_path_query_slice(url: &str) -> &str {
     let trimmed = url.trim();
-    let after_scheme = match trimmed.find("://") {
-        Some(idx) => &trimmed[idx + 3..],
-        None => trimmed,
-    };
-    let rest = match after_scheme.find('/') {
-        Some(slash) => &after_scheme[slash..],
-        None => match after_scheme.find('?') {
-            Some(q) => &after_scheme[q..],
-            None => "",
-        },
-    };
-    match rest.find('#') {
-        Some(hash) => &rest[..hash],
-        None => rest,
+    let bytes = trimmed.as_bytes();
+    let mut i = 0usize;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b':' && bytes[i + 1] == b'/' && bytes[i + 2] == b'/' {
+            i += 3;
+            break;
+        }
+        if bytes[i] == b'/' || bytes[i] == b'?' || bytes[i] == b'#' {
+            i = 0;
+            break;
+        }
+        i += 1;
     }
+    let start_pq = loop {
+        if i >= bytes.len() {
+            return "";
+        }
+        if bytes[i] == b'/' || bytes[i] == b'?' {
+            break i;
+        }
+        if bytes[i] == b'#' {
+            return "";
+        }
+        i += 1;
+    };
+    let mut end_pq = bytes.len();
+    let mut k = start_pq;
+    while k < bytes.len() {
+        if bytes[k] == b'#' {
+            end_pq = k;
+            break;
+        }
+        k += 1;
+    }
+    &trimmed[start_pq..end_pq]
 }
 
 /// Zero-allocation registrable root domain slice.
 #[inline]
 pub fn root_domain_slice(host: &str) -> &str {
     let host = host.trim().trim_end_matches('.');
-    if host.is_empty()
-        || eq_ascii_ci(host, "localhost")
-        || host.contains(':')
-        || host.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-    {
+    let hb = host.as_bytes();
+    if hb.is_empty() || eq_ascii_ci(host, "localhost") {
+        return host;
+    }
+    if hb[0].is_ascii_digit() && hb.iter().all(|b| b.is_ascii_digit() || *b == b'.') {
         return host;
     }
     let mut dot1 = None;
     let mut dot2 = None;
     let mut dot3 = None;
-    for (idx, b) in host.bytes().enumerate().rev() {
-        if b == b'.' {
-            if dot1.is_none() {
-                dot1 = Some(idx);
-            } else if dot2.is_none() {
-                dot2 = Some(idx);
-            } else {
-                dot3 = Some(idx);
-                break;
+    let mut idx = hb.len();
+    while idx > 0 {
+        idx -= 1;
+        match hb[idx] {
+            b':' => return host,
+            b'.' => {
+                if dot1.is_none() {
+                    dot1 = Some(idx);
+                } else if dot2.is_none() {
+                    dot2 = Some(idx);
+                } else {
+                    dot3 = Some(idx);
+                    break;
+                }
             }
+            _ => {}
         }
     }
     let Some(_) = dot1 else {
@@ -199,7 +265,9 @@ pub fn root_domain_slice(host: &str) -> &str {
         return host;
     };
     let last_two = &host[d2 + 1..];
-    if TWO_PART_SUFFIXES.iter().any(|&s| eq_ascii_ci(last_two, s)) {
+    if (5..=6).contains(&last_two.len())
+        && TWO_PART_SUFFIXES.iter().any(|&s| eq_ascii_ci(last_two, s))
+    {
         match dot3 {
             Some(d3) => &host[d3 + 1..],
             None => host,
@@ -437,54 +505,55 @@ impl KovaShield {
 
     #[inline]
     pub fn is_direct_download_url(url: &str) -> bool {
-        if starts_with_ascii_ci(url, "blob:") {
+        let bytes = url.as_bytes();
+        if bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"blob:") {
             return true;
         }
-        let bytes = url.as_bytes();
-        // Find end of path (before '?' or '#') and position of last '.' and '/' in a single pass
-        let mut last_dot = None;
-        let mut last_slash = None;
         let mut end = bytes.len();
-        for (i, &b) in bytes.iter().enumerate() {
-            match b {
-                b'?' | b'#' => {
-                    end = i;
-                    break;
-                }
-                b'/' => last_slash = Some(i),
-                b'.' => last_dot = Some(i),
-                _ => {}
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'?' || bytes[i] == b'#' {
+                end = i;
+                break;
             }
+            i += 1;
         }
-        let Some(dot) = last_dot else {
+        if end < 4 {
+            return false;
+        }
+        let (dot, ext_len) = if bytes[end - 4] == b'.' {
+            (end - 4, 4usize)
+        } else if bytes[end - 3] == b'.' {
+            (end - 3, 3usize)
+        } else if end >= 5 && bytes[end - 5] == b'.' {
+            (end - 5, 5usize)
+        } else {
             return false;
         };
-        if let Some(slash) = last_slash {
-            if dot <= slash {
-                return false;
-            }
+        if dot == 0 || bytes[dot - 1] == b'/' {
+            return false;
         }
         let ext = &url[dot..end];
-        let eb = ext.as_bytes();
-        match eb.len() {
-            3 => matches!(
-                eb[1].to_ascii_lowercase(),
-                b'7' | b'g' | b'x'
-            ) && (eq_ascii_ci(ext, ".7z") || eq_ascii_ci(ext, ".gz") || eq_ascii_ci(ext, ".xz")),
+        let eb = &bytes[dot..end];
+        match ext_len {
+            3 => matches!(eb[1].to_ascii_lowercase(), b'7' | b'g' | b'x')
+                && (ext.eq_ignore_ascii_case(".7z")
+                    || ext.eq_ignore_ascii_case(".gz")
+                    || ext.eq_ignore_ascii_case(".xz")),
             4 => match eb[1].to_ascii_lowercase() {
-                b'e' => eq_ascii_ci(ext, ".exe"),
-                b'm' => eq_ascii_ci(ext, ".msi") || eq_ascii_ci(ext, ".mp4"),
-                b'z' => eq_ascii_ci(ext, ".zip"),
-                b'r' => eq_ascii_ci(ext, ".rar"),
-                b'p' => eq_ascii_ci(ext, ".pdf") || eq_ascii_ci(ext, ".png"),
-                b'j' => eq_ascii_ci(ext, ".jpg"),
-                b'a' => eq_ascii_ci(ext, ".apk"),
-                b'i' => eq_ascii_ci(ext, ".iso"),
-                b'b' => eq_ascii_ci(ext, ".bin"),
-                b'd' => eq_ascii_ci(ext, ".dmg"),
+                b'e' => ext.eq_ignore_ascii_case(".exe"),
+                b'm' => ext.eq_ignore_ascii_case(".msi") || ext.eq_ignore_ascii_case(".mp4"),
+                b'z' => ext.eq_ignore_ascii_case(".zip"),
+                b'r' => ext.eq_ignore_ascii_case(".rar"),
+                b'p' => ext.eq_ignore_ascii_case(".pdf") || ext.eq_ignore_ascii_case(".png"),
+                b'j' => ext.eq_ignore_ascii_case(".jpg"),
+                b'a' => ext.eq_ignore_ascii_case(".apk"),
+                b'i' => ext.eq_ignore_ascii_case(".iso"),
+                b'b' => ext.eq_ignore_ascii_case(".bin"),
+                b'd' => ext.eq_ignore_ascii_case(".dmg"),
                 _ => false,
             },
-            5 => eq_ascii_ci(ext, ".jpeg"),
+            5 => ext.eq_ignore_ascii_case(".jpeg"),
             _ => false,
         }
     }
@@ -496,10 +565,14 @@ impl KovaShield {
         url: &'a str,
         page_url_or_host: &str,
     ) -> Option<&'a str> {
-        if !self.global_enabled || Self::is_direct_download_url(url) {
+        let ub = url.as_bytes();
+        if !self.global_enabled || (ub.len() >= 5 && ub[..5].eq_ignore_ascii_case(b"blob:")) {
             return None;
         }
-        if !page_url_or_host.is_empty() && self.is_site_whitelisted_fast(page_url_or_host) {
+        if !self.whitelist.is_empty()
+            && !page_url_or_host.is_empty()
+            && self.is_site_whitelisted_fast(page_url_or_host)
+        {
             return None;
         }
 
@@ -516,9 +589,10 @@ impl KovaShield {
         }
 
         // 1. O(1) prefix block check
-        if starts_with_ascii_ci(host, "ads.")
+        if (starts_with_ascii_ci(host, "ads.")
             || starts_with_ascii_ci(host, "adserver.")
-            || starts_with_ascii_ci(host, "adservice.")
+            || starts_with_ascii_ci(host, "adservice."))
+            && !Self::is_direct_download_url(url)
         {
             return Some(host);
         }
@@ -534,19 +608,20 @@ impl KovaShield {
             false
         };
 
-        if !is_first_party && self.check_host(host) {
+        if !is_first_party && self.check_host(host) && !Self::is_direct_download_url(url) {
             return Some(host);
         }
 
         // 3. Single-pass high-precision ad endpoint check (catches first-party YouTube/Google & CDN ad paths)
         let pq = extract_path_query_slice(url);
         if pq.len() >= 8 {
-            if matches_core_ad_path(pq) {
+            if matches_core_ad_path(pq) && !Self::is_direct_download_url(url) {
                 return Some(host);
             }
             if (eq_ascii_ci(host, "googlevideo.com")
                 || ends_with_ascii_ci(host, ".googlevideo.com"))
                 && (contains_ascii_ci(pq, "ctier=l") || contains_ascii_ci(pq, "oad="))
+                && !Self::is_direct_download_url(url)
             {
                 return Some(host);
             }
@@ -559,7 +634,7 @@ impl KovaShield {
         fs::create_dir_all(cache_dir)
             .map_err(|e| format!("Failed creating shield cache dir: {e}"))?;
         let client = reqwest::Client::builder()
-            .user_agent("Kova/2.0.0")
+            .user_agent(concat!("Kova/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|e| format!("HTTP client error: {e}"))?;

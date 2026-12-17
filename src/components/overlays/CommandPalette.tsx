@@ -17,7 +17,6 @@ import {
   Zap,
 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 
 interface PaletteItem {
   id: string;
@@ -54,8 +53,6 @@ export const CommandPalette: React.FC = () => {
 
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
-
-  useOverlayGuard("command-palette", open);
 
   useEffect(() => {
     if (open) {

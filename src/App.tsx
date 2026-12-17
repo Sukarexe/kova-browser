@@ -40,8 +40,41 @@ export function App() {
   const screenshotPreview = useKovaStore((s) => s.screenshotPreview);
   const dismissScreenshotPreview = useKovaStore((s) => s.dismissScreenshotPreview);
 
+  const settingsOpen = useKovaStore((s) => s.settingsOpen);
+  const downloadsOpen = useKovaStore((s) => s.downloadsOpen);
+  const shieldOpen = useKovaStore((s) => s.shieldOpen);
+  const notesOpen = useKovaStore((s) => s.notesOpen);
+  const overflowOpen = useKovaStore((s) => s.overflowOpen);
+  const commandPaletteOpen = useKovaStore((s) => s.commandPaletteOpen);
+  const migratorOpen = useKovaStore((s) => s.migratorOpen);
+  const bookmarksOpen = useKovaStore((s) => s.bookmarksOpen);
+  const historyOpen = useKovaStore((s) => s.historyOpen);
+  const tabContextMenu = useKovaStore((s) => s.tabContextMenu);
+  const pendingAiConfirmation = useKovaStore((s) => s.pendingAiConfirmation);
+  const omniboxDropdownOpen = useKovaStore((s) => s.omniboxDropdownOpen);
+
   const viewportRef = useRef<HTMLDivElement>(null);
   const [draggingSplit, setDraggingSplit] = useState(false);
+
+  const anyOverlayOpen =
+    settingsOpen ||
+    downloadsOpen ||
+    shieldOpen ||
+    notesOpen ||
+    overflowOpen ||
+    commandPaletteOpen ||
+    migratorOpen ||
+    bookmarksOpen ||
+    historyOpen ||
+    Boolean(tabContextMenu) ||
+    Boolean(pendingAiConfirmation) ||
+    omniboxDropdownOpen ||
+    draggingSplit;
+
+  // Declarative single-source visibility sync (prevents stuck hidden child WebViews)
+  useEffect(() => {
+    invoke("set_overlay_visible", { visible: anyOverlayOpen }).catch(() => {});
+  }, [anyOverlayOpen]);
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -71,6 +104,7 @@ export function App() {
       if (raf) cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         const rect = el.getBoundingClientRect();
+        if (rect.width < 50 || rect.height < 50) return;
         const shouldShowNative = !isStartPage && !privacyBlur;
         invoke("sync_viewport_bounds", {
           x: rect.left,
@@ -91,13 +125,22 @@ export function App() {
       ro.disconnect();
       window.removeEventListener("resize", pushBounds);
     };
-  }, [isStartPage, privacyBlur, layoutMode, sidebarCollapsed, aiPanelOpen, findBarOpen, splitView]);
+  }, [
+    initialized,
+    isStartPage,
+    isHtmlFullscreen,
+    privacyBlur,
+    layoutMode,
+    sidebarCollapsed,
+    aiPanelOpen,
+    findBarOpen,
+    splitView,
+  ]);
 
-  // Split-Screen drag handler with Iron Law #10 overlay shield
+  // Split-Screen drag handler (declarative draggingSplit drives set_overlay_visible)
   const handleStartSplitDrag = (e: React.MouseEvent) => {
     e.preventDefault();
     setDraggingSplit(true);
-    invoke("push_overlay", { id: "split-drag" }).catch(() => {});
 
     const onMove = (ev: MouseEvent) => {
       const rect = viewportRef.current?.getBoundingClientRect();
@@ -111,7 +154,6 @@ export function App() {
       window.removeEventListener("mouseup", onUp);
       window.removeEventListener("blur", onUp);
       setDraggingSplit(false);
-      invoke("pop_overlay", { id: "split-drag" }).catch(() => {});
     };
 
     window.addEventListener("mousemove", onMove);

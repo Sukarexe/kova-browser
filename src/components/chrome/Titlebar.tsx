@@ -77,40 +77,40 @@ export const Titlebar: React.FC = () => {
         type="button"
         onClick={() => setShieldOpen(!shieldOpen)}
         title="Kova Shield — Custom Rust AdBlocker"
-        className={`h-[26px] px-2 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+        className={`h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
           shield.globalEnabled
-            ? "bg-[var(--shield-soft)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--shield-green)]"
+            ? "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
             : "bg-[var(--bg-hover)] border-[var(--border-hairline)] text-[var(--text-muted)]"
         }`}
       >
         <Shield
           className={`w-3.5 h-3.5 ${
-            shield.globalEnabled ? "text-[var(--shield-green)]" : "text-[var(--text-muted)]"
+            shield.globalEnabled ? "text-[var(--text-secondary)]" : "text-[var(--text-muted)]"
           }`}
-          strokeWidth={1.8}
+          strokeWidth={1.7}
         />
-        <span className="kova-num font-mono text-[11px]">
+        <span className="kova-num font-mono text-[11px] text-[var(--text-secondary)]">
           {(activeTab?.blockedCount ?? 0) > 0
             ? activeTab?.blockedCount
             : globalBlockedCount}
         </span>
       </button>
 
-      {/* Kova AI ("Jarvis") Orb */}
+      {/* Kova AI ("Jarvis") */}
       <button
         type="button"
         onClick={() => setAiPanelOpen(!aiPanelOpen)}
         title="Kova AI — Jarvis Assistant (Ctrl+Shift+A · Alt+Space)"
         className={`relative h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
           aiPanelOpen || voiceState !== "IDLE"
-            ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]"
-            : "bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            ? "bg-[var(--bg-tab-active)] border-[var(--border-focus)] text-[var(--text-primary)]"
+            : "bg-transparent border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
         }`}
       >
         {voiceState === "LISTENING" && (
-          <span className="absolute inset-0 rounded-full border border-[var(--accent)] kova-orb-pulse pointer-events-none" />
+          <span className="absolute inset-0 rounded-full border border-[var(--border-focus)] kova-orb-pulse pointer-events-none" />
         )}
-        <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.8} />
+        <Sparkles className="w-3.5 h-3.5" strokeWidth={1.7} />
         <span className="hidden sm:inline">Jarvis</span>
       </button>
 
@@ -209,12 +209,12 @@ export const Titlebar: React.FC = () => {
         style={{ backgroundColor: "var(--chrome-bg-effective)" }}
         className="relative z-[900] w-full select-none border-b border-[var(--border-hairline)] shrink-0"
       >
-        {/* Row 1: 34px Tab Strip + Window Controls */}
+        {/* Row 1: 36px Tab Strip + Window Controls */}
         <div
           data-tauri-drag-region
           onMouseDown={handleDragMouseDown}
           onDoubleClick={handleDoubleClick}
-          className="h-[34px] flex items-center pl-2.5 gap-2"
+          className="h-[36px] flex items-center pl-2.5 gap-2"
         >
           <div className="flex items-center gap-1.5 shrink-0 pr-1">
             <KovaLogo size={18} />

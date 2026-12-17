@@ -17,7 +17,6 @@ import {
   Zap,
 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 
 export const OverflowMenu: React.FC = () => {
   const open = useKovaStore((s) => s.overflowOpen);
@@ -41,8 +40,6 @@ export const OverflowMenu: React.FC = () => {
   const purgeRamNow = useKovaStore((s) => s.purgeRamNow);
   const organizeTabsWithAi = useKovaStore((s) => s.organizeTabsWithAi);
 
-  useOverlayGuard("overflow-menu", open);
-
   if (!open) return null;
 
   const itemCls =
@@ -55,7 +52,7 @@ export const OverflowMenu: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-2 top-[40px] z-[999] w-[256px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-1.5"
+        className="absolute right-2 top-[40px] z-[999] w-[256px] rounded-xl bg-[var(--bg-popover)] border border-[var(--border-popover)] p-1.5"
       >
         <button
           type="button"

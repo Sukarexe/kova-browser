@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw, Settings, Shield, ShieldCheck, ShieldOff } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 import type { ShieldTabReport } from "../../types/kova";
 
 function extractDomain(url: string): string {
@@ -29,8 +28,6 @@ export const ShieldPopover: React.FC = () => {
   const [report, setReport] = useState<ShieldTabReport | null>(null);
   const [syncing, setSyncing] = useState(false);
 
-  useOverlayGuard("shield-popover", open);
-
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const domain = extractDomain(activeTab?.url ?? "");
   const domainWhitelisted = Boolean(domain && shield.whitelistedDomains.includes(domain));
@@ -52,7 +49,7 @@ export const ShieldPopover: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-12 top-[40px] z-[999] w-[328px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4"
+        className="absolute right-12 top-[40px] z-[999] w-[328px] rounded-2xl bg-[var(--bg-popover)] border border-[var(--border-popover)] p-4"
       >
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AiChatMessage,
@@ -97,6 +98,7 @@ let listenersInitialized = false;
 
 interface KovaStore {
   initialized: boolean;
+  appVersion: string;
   workspaces: Workspace[];
   activeWorkspaceId: string;
   tabs: TabRecord[];
@@ -131,6 +133,7 @@ interface KovaStore {
   findQuery: string;
   findResult: FindInPageResult | null;
   omniboxFocusTrigger: number;
+  omniboxDropdownOpen: boolean;
 
   // Overlays / Modals / Popovers
   settingsOpen: boolean;
@@ -226,6 +229,7 @@ interface KovaStore {
   setFindBarOpen: (open: boolean) => void;
   findInPage: (query: string, forward?: boolean) => Promise<void>;
   triggerOmniboxFocus: () => void;
+  setOmniboxDropdownOpen: (open: boolean) => void;
 
   // UI Overlays
   openSettings: (tab?: SettingsTabId) => void;
@@ -263,6 +267,7 @@ let toastTimer: number | null = null;
 
 export const useKovaStore = create<KovaStore>((set, get) => ({
   initialized: false,
+  appVersion: "2.0.3",
   workspaces: [],
   activeWorkspaceId: "main",
   tabs: [],
@@ -301,6 +306,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   findQuery: "",
   findResult: null,
   omniboxFocusTrigger: 0,
+  omniboxDropdownOpen: false,
 
   settingsOpen: false,
   settingsTab: "general",
@@ -372,6 +378,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         aiConfig,
         perfStats,
         pendingUrls,
+        appVersion,
       ] = await Promise.all([
         invoke<Record<string, string>>("get_all_settings"),
         invoke<Workspace[]>("get_workspaces"),
@@ -383,6 +390,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         invoke<AiConfig>("get_ai_config"),
         invoke<PerformanceStats>("get_performance_stats"),
         invoke<string[]>("take_pending_launch_urls"),
+        getVersion().catch(() => "2.0.3"),
       ]);
 
       const theme = (settings.theme === "light" ? "light" : "dark") as ThemeMode;
@@ -411,6 +419,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       const firstActive = tabs[0]?.id ?? null;
       set({
         initialized: true,
+        appVersion,
         workspaces,
         activeWorkspaceId,
         tabs,
@@ -521,6 +530,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
           downloadsOpen: false,
           notesOpen: false,
           tabContextMenu: null,
+          omniboxDropdownOpen: false,
         });
       })
     );
@@ -708,12 +718,13 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
           downloadsOpen: false,
           notesOpen: false,
           tabContextMenu: null,
+          omniboxDropdownOpen: false,
           ...(url === "kova://start"
             ? { omniboxFocusTrigger: state.omniboxFocusTrigger + 1 }
             : {}),
         };
       });
-      invoke("clear_all_overlays").catch(() => {});
+      invoke("set_overlay_visible", { visible: false }).catch(() => {});
     } catch (err) {
       get().showToast(`Could not open tab: ${String(err)}`, "error");
     }
@@ -749,8 +760,9 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       downloadsOpen: false,
       notesOpen: false,
       tabContextMenu: null,
+      omniboxDropdownOpen: false,
     });
-    invoke("clear_all_overlays").catch(() => {});
+    invoke("set_overlay_visible", { visible: false }).catch(() => {});
     await invoke("activate_tab", { tabId }).catch(() => {});
   },
 
@@ -1102,6 +1114,8 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     set((state) => ({ omniboxFocusTrigger: state.omniboxFocusTrigger + 1 }));
   },
 
+  setOmniboxDropdownOpen: (omniboxDropdownOpen) => set({ omniboxDropdownOpen }),
+
   openSettings: (tab = "general") => {
     set({
       settingsOpen: true,
@@ -1179,8 +1193,9 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       bookmarksOpen: false,
       historyOpen: false,
       tabContextMenu: null,
+      omniboxDropdownOpen: false,
     });
-    invoke("clear_all_overlays").catch(() => {});
+    invoke("set_overlay_visible", { visible: false }).catch(() => {});
   },
 
   dismissScreenshotPreview: () => set({ screenshotPreview: null }),

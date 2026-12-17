@@ -39,18 +39,18 @@ const TabItem = React.memo<TabItemProps>(
           onContextMenu(tab.id, e.clientX, e.clientY);
         }}
         title={tab.title || tab.url}
-        className={`group relative flex items-center gap-1.5 h-[28px] rounded-lg px-2.5 text-[12px] cursor-pointer shrink-0 ${
+        className={`group relative flex items-center gap-1.5 h-[28px] rounded-[10px] px-2.5 text-[12px] cursor-pointer shrink-0 ${
           tab.isPinned ? "w-[36px] justify-center px-1.5" : compact ? "min-w-[110px] max-w-[180px]" : "min-w-[130px] max-w-[210px]"
         } ${
           isActive
-            ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
-            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent"
+            ? "bg-[var(--bg-tab-active)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
+            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/70 border border-transparent"
         }`}
       >
         {tab.isLoading ? (
-          <span className="w-3 h-3 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin shrink-0" />
+          <span className="w-3 h-3 rounded-full border-2 border-[var(--text-secondary)] border-t-transparent animate-spin shrink-0" />
         ) : tab.isPrivate ? (
-          <Lock className="w-3 h-3 shrink-0 text-[#a855f7]" strokeWidth={1.7} />
+          <Lock className="w-3 h-3 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.7} />
         ) : tab.favicon ? (
           <img
             src={tab.favicon}
@@ -62,7 +62,7 @@ const TabItem = React.memo<TabItemProps>(
         ) : (
           <Globe
             className={`w-3.5 h-3.5 shrink-0 ${
-              isStart ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
+              isStart ? "text-[var(--text-secondary)]" : "text-[var(--text-secondary)]"
             } ${tab.isSleeping ? "opacity-45" : ""}`}
             strokeWidth={1.6}
           />

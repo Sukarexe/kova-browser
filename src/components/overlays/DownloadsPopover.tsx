@@ -2,7 +2,6 @@ import React from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Download, ExternalLink, FolderOpen, Trash2, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0 B";
@@ -23,8 +22,6 @@ export const DownloadsPopover: React.FC = () => {
   const clearDownloads = useKovaStore((s) => s.clearDownloads);
   const showToast = useKovaStore((s) => s.showToast);
 
-  useOverlayGuard("downloads-popover", open);
-
   if (!open) return null;
 
   return (
@@ -34,7 +31,7 @@ export const DownloadsPopover: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-8 top-[40px] z-[999] w-[360px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3.5"
+        className="absolute right-8 top-[40px] z-[999] w-[360px] rounded-2xl bg-[var(--bg-popover)] border border-[var(--border-popover)] p-3.5"
       >
         <div className="flex items-center justify-between mb-2.5">
           <div className="flex items-center gap-2">

@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.0.3 — Black-Screen Fix, Auto-Versioning & Handcrafted UI
+
+### Stability & WebView2 Rendering
+- Replaced manual reference-counted overlay push/pop guards with a single declarative `set_overlay_visible(bool)` IPC state synchronized from active React overlays and cleared on navigation/tab activation.
+- Fixed WebView2 black-screen failures when activating pre-warmed tabs or dismissing overlays by ensuring `webview.show()` accompanies `CoreWebView2Controller::SetIsVisible(true)`, triggering `NotifyParentWindowPositionChanged()` + Win32 `InvalidateRect`/`RedrawWindow` repaints, ignoring minimized `0x0` resize events, and clamping fallback bounds to non-zero window dimensions.
+- Removed generic cosmetic CSS selectors from `kova-shield-css` so legitimate site containers never get hidden accidentally.
+
+### Versioning & Release Automation
+- Fetched and rendered dynamic exact app version via Tauri `getVersion()` across Start Page and Settings (`v2.0.3`).
+- Added automatic Git tag version sync in `.github/workflows/release.yml` so tagged releases automatically update `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` before bundling installers.
+
+### UI Craft
+- Redesigned Chrome, Start Page, Omnibox, Tab Strip, and popovers with a restrained warm graphite palette (`#0e0f12` / `#16171b`), monochrome neutral focus rings, compact search engine switcher pill, clean single-layer Favorites tiles, and subtle footer telemetry.
+
 ## v2.0.0 — Clean-Slate Rebuild: Kova Shield, Rocket Engine & Flagship UI
 
 ### Architecture & Reliability

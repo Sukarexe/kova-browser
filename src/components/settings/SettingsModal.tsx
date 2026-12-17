@@ -22,7 +22,6 @@ import {
   Zap,
 } from "lucide-react";
 import { SEARCH_ENGINES, useKovaStore, type SettingsTabId } from "../../store/useKovaStore";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 import type {
   AgentBridgeStatus,
   AgentBridgeTestResult,
@@ -44,6 +43,7 @@ const TABS: { id: SettingsTabId; label: string; icon: React.ReactNode }[] = [
 ];
 
 export const SettingsModal: React.FC = () => {
+  const appVersion = useKovaStore((s) => s.appVersion);
   const open = useKovaStore((s) => s.settingsOpen);
   const close = useKovaStore((s) => s.closeSettings);
   const activeTab = useKovaStore((s) => s.settingsTab);
@@ -79,8 +79,6 @@ export const SettingsModal: React.FC = () => {
   const refreshUserscripts = useKovaStore((s) => s.refreshUserscripts);
   const setMigratorOpen = useKovaStore((s) => s.setMigratorOpen);
   const showToast = useKovaStore((s) => s.showToast);
-
-  useOverlayGuard("settings-modal", open);
 
   // Local sub-tab states
   const [defaultBrowser, setDefaultBrowser] = useState<DefaultBrowserStatus | null>(null);
@@ -152,7 +150,7 @@ export const SettingsModal: React.FC = () => {
         <div className="w-[210px] shrink-0 bg-[var(--bg-chrome)] border-r border-[var(--border-hairline)] p-3 flex flex-col">
           <div className="px-2.5 py-2 mb-2">
             <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">Kova Settings</h2>
-            <p className="text-[11px] font-mono text-[var(--text-muted)]">v2.0.0</p>
+            <p className="text-[11px] font-mono text-[var(--text-muted)]">v{appVersion}</p>
           </div>
 
           <div className="space-y-1 flex-1">
