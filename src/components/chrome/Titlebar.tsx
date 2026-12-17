@@ -1,0 +1,243 @@
+import React from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  ChevronLeft,
+  ChevronRight,
+  MoreHorizontal,
+  PanelLeft,
+  RotateCw,
+  Shield,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { useKovaStore } from "../../store/useKovaStore";
+import { KovaLogo } from "../brand/KovaLogo";
+import { Omnibox } from "./Omnibox";
+import { TabStrip } from "./TabStrip";
+import { MediaPill } from "./MediaPill";
+import { WindowControls } from "./WindowControls";
+
+export const Titlebar: React.FC = () => {
+  const layoutMode = useKovaStore((s) => s.layoutMode);
+  const sidebarCollapsed = useKovaStore((s) => s.sidebarCollapsed);
+  const setSidebarCollapsed = useKovaStore((s) => s.setSidebarCollapsed);
+  const tabs = useKovaStore((s) => s.tabs);
+  const activeTabId = useKovaStore((s) => s.activeTabId);
+  const shield = useKovaStore((s) => s.shield);
+  const globalBlockedCount = useKovaStore((s) => s.globalBlockedCount);
+  const aiPanelOpen = useKovaStore((s) => s.aiPanelOpen);
+  const voiceState = useKovaStore((s) => s.voiceState);
+
+  const goBack = useKovaStore((s) => s.goBack);
+  const goForward = useKovaStore((s) => s.goForward);
+  const reloadTab = useKovaStore((s) => s.reloadTab);
+  const stopTab = useKovaStore((s) => s.stopTab);
+  const setShieldOpen = useKovaStore((s) => s.setShieldOpen);
+  const setAiPanelOpen = useKovaStore((s) => s.setAiPanelOpen);
+  const setOverflowOpen = useKovaStore((s) => s.setOverflowOpen);
+  const overflowOpen = useKovaStore((s) => s.overflowOpen);
+  const shieldOpen = useKovaStore((s) => s.shieldOpen);
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  const handleDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button, input, a, [data-no-drag='true']")) return;
+    invoke("win_start_drag").catch(() => {});
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button, input, a, [data-no-drag='true']")) return;
+    invoke("win_toggle_maximize").catch(() => {});
+  };
+
+  const navBtnCls =
+    "w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer shrink-0";
+
+  const rightActionStrip = (
+    <div
+      data-no-drag="true"
+      onMouseDown={(e) => e.stopPropagation()}
+      className="flex items-center gap-1.5 shrink-0"
+    >
+      <MediaPill />
+
+      {/* Kova Shield Pill */}
+      <button
+        type="button"
+        onClick={() => setShieldOpen(!shieldOpen)}
+        title="Kova Shield — Custom Rust AdBlocker"
+        className={`h-[26px] px-2 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+          shield.globalEnabled
+            ? "bg-[var(--shield-soft)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--shield-green)]"
+            : "bg-[var(--bg-hover)] border-[var(--border-hairline)] text-[var(--text-muted)]"
+        }`}
+      >
+        <Shield
+          className={`w-3.5 h-3.5 ${
+            shield.globalEnabled ? "text-[var(--shield-green)]" : "text-[var(--text-muted)]"
+          }`}
+          strokeWidth={1.8}
+        />
+        <span className="kova-num font-mono text-[11px]">
+          {(activeTab?.blockedCount ?? 0) > 0
+            ? activeTab?.blockedCount
+            : globalBlockedCount}
+        </span>
+      </button>
+
+      {/* Kova AI ("Jarvis") Orb */}
+      <button
+        type="button"
+        onClick={() => setAiPanelOpen(!aiPanelOpen)}
+        title="Kova AI — Jarvis Assistant (Ctrl+Shift+A · Alt+Space)"
+        className={`relative h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+          aiPanelOpen || voiceState !== "IDLE"
+            ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]"
+            : "bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+        }`}
+      >
+        {voiceState === "LISTENING" && (
+          <span className="absolute inset-0 rounded-full border border-[var(--accent)] kova-orb-pulse pointer-events-none" />
+        )}
+        <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.8} />
+        <span className="hidden sm:inline">Jarvis</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setOverflowOpen(!overflowOpen)}
+        title="More Tools & Settings"
+        aria-label="Menu"
+        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+      >
+        <MoreHorizontal className="w-4 h-4" strokeWidth={1.7} />
+      </button>
+    </div>
+  );
+
+  const navControls = (
+    <div
+      data-no-drag="true"
+      onMouseDown={(e) => e.stopPropagation()}
+      className="flex items-center gap-0.5 shrink-0"
+    >
+      {layoutMode === "vertical" && (
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+          title="Toggle Sidebar (Ctrl+B)"
+          className={navBtnCls}
+        >
+          <PanelLeft className="w-3.5 h-3.5" strokeWidth={1.7} />
+        </button>
+      )}
+      <button
+        type="button"
+        disabled={!activeTab?.canGoBack}
+        onClick={() => goBack()}
+        title="Back (Alt+Left)"
+        className={navBtnCls}
+      >
+        <ChevronLeft className="w-4 h-4" strokeWidth={1.7} />
+      </button>
+      <button
+        type="button"
+        disabled={!activeTab?.canGoForward}
+        onClick={() => goForward()}
+        title="Forward (Alt+Right)"
+        className={navBtnCls}
+      >
+        <ChevronRight className="w-4 h-4" strokeWidth={1.7} />
+      </button>
+      <button
+        type="button"
+        onClick={() => (activeTab?.isLoading ? stopTab() : reloadTab())}
+        title={activeTab?.isLoading ? "Stop Loading" : "Reload (Ctrl+R)"}
+        className={navBtnCls}
+      >
+        {activeTab?.isLoading ? (
+          <X className="w-3.5 h-3.5" strokeWidth={1.7} />
+        ) : (
+          <RotateCw className="w-3.5 h-3.5" strokeWidth={1.7} />
+        )}
+      </button>
+    </div>
+  );
+
+  if (layoutMode === "separate") {
+    return (
+      <header
+        data-tauri-drag-region
+        style={{ backgroundColor: "var(--chrome-bg-effective)" }}
+        className="relative z-[900] w-full select-none border-b border-[var(--border-hairline)] shrink-0"
+      >
+        {/* Row 1: 34px Tab Strip + Window Controls */}
+        <div
+          data-tauri-drag-region
+          onMouseDown={handleDragMouseDown}
+          onDoubleClick={handleDoubleClick}
+          className="h-[34px] flex items-center pl-2.5 gap-2"
+        >
+          <div className="flex items-center gap-1.5 shrink-0 pr-1">
+            <KovaLogo size={18} />
+          </div>
+          <TabStrip />
+          <WindowControls />
+        </div>
+
+        {/* Row 2: 38px Navigation + Centered Omnibox + Shield/AI/Menu */}
+        <div
+          data-tauri-drag-region
+          onMouseDown={handleDragMouseDown}
+          onDoubleClick={handleDoubleClick}
+          className="h-[38px] flex items-center px-2.5 gap-2.5"
+        >
+          {navControls}
+          <Omnibox />
+          {rightActionStrip}
+        </div>
+      </header>
+    );
+  }
+
+  if (layoutMode === "vertical") {
+    return (
+      <header
+        data-tauri-drag-region
+        onMouseDown={handleDragMouseDown}
+        onDoubleClick={handleDoubleClick}
+        style={{ backgroundColor: "var(--chrome-bg-effective)" }}
+        className="relative z-[900] w-full h-[38px] flex items-center pl-2.5 gap-2 select-none border-b border-[var(--border-hairline)] shrink-0"
+      >
+        <div className="flex items-center gap-1.5 shrink-0">
+          <KovaLogo size={18} />
+        </div>
+        {navControls}
+        <Omnibox />
+        {rightActionStrip}
+        <WindowControls />
+      </header>
+    );
+  }
+
+  // Compact Unified 38px Bar
+  return (
+    <header
+      data-tauri-drag-region
+      onMouseDown={handleDragMouseDown}
+      onDoubleClick={handleDoubleClick}
+      style={{ backgroundColor: "var(--chrome-bg-effective)" }}
+      className="relative z-[900] w-full h-[38px] flex items-center pl-2.5 gap-2 select-none border-b border-[var(--border-hairline)] shrink-0"
+    >
+      <div className="flex items-center gap-1.5 shrink-0">
+        <KovaLogo size={18} />
+      </div>
+      {navControls}
+      <Omnibox compact />
+      <TabStrip compact />
+      {rightActionStrip}
+      <WindowControls />
+    </header>
+  );
+};

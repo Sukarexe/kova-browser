@@ -1,248 +1,274 @@
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { AiConfirmationModal } from "./components/ai/AiConfirmationModal";
+import { Columns2, Eye, FolderOpen, X } from "lucide-react";
+import { useKovaStore } from "./store/useKovaStore";
+import { useShortcuts } from "./hooks/useShortcuts";
+import { Titlebar } from "./components/chrome/Titlebar";
+import { VerticalSidebar } from "./components/chrome/VerticalSidebar";
+import { OverflowMenu } from "./components/chrome/OverflowMenu";
+import { StartPage } from "./components/startpage/StartPage";
 import { KovaAiPanel } from "./components/ai/KovaAiPanel";
-import { BraveMigratorModal } from "./components/overlays/BraveMigratorModal";
+import { AiConfirmationModal } from "./components/ai/AiConfirmationModal";
+import { ShieldPopover } from "./components/overlays/ShieldPopover";
 import { CommandPalette } from "./components/overlays/CommandPalette";
 import { DownloadsPopover } from "./components/overlays/DownloadsPopover";
-import { FindInPageBar } from "./components/overlays/FindInPageBar";
-import { PerformancePopover } from "./components/overlays/PerformancePopover";
-import { PrivacyPopover } from "./components/overlays/PrivacyPopover";
-import { UserscriptsPopover } from "./components/overlays/UserscriptsPopover";
+import { NotesPopover } from "./components/overlays/NotesPopover";
+import { BookmarksHistoryModal } from "./components/overlays/BookmarksHistoryModal";
+import { FindBar } from "./components/overlays/FindBar";
+import { ContextMenu } from "./components/overlays/ContextMenu";
+import { BraveMigratorModal } from "./components/overlays/BraveMigratorModal";
 import { SettingsModal } from "./components/settings/SettingsModal";
-import { Sidebar } from "./components/sidebar/Sidebar";
-import { StartPage } from "./components/startpage/StartPage";
-import { SeparateTabBar } from "./components/tabs/SeparateTabBar";
-import { TabOverview } from "./components/tabs/TabOverview";
-import { Toolbar } from "./components/titlebar/Toolbar";
-import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
-import { useOverlayGuard } from "./hooks/useOverlayGuard";
-import { useBrowserStore } from "./store/useBrowserStore";
-import { useSettingsStore } from "./store/useSettingsStore";
 
-export default function App() {
-  useKeyboardShortcuts();
+export function App() {
+  useShortcuts();
 
-  const loadSettings = useSettingsStore((s) => s.loadSettings);
-  const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
-  const vibrancyMode = useSettingsStore((s) => s.vibrancyMode);
-  const tabLayout = useSettingsStore((s) => s.tabLayout);
-
-  const initialize = useBrowserStore((s) => s.initialize);
-  const bindEvents = useBrowserStore((s) => s.bindEvents);
-  const setWindowFocused = useBrowserStore((s) => s.setWindowFocused);
-  const sidebarOpen = useBrowserStore((s) => s.sidebarOpen);
-  const tabOverviewOpen = useBrowserStore((s) => s.tabOverviewOpen);
-  const activePopover = useBrowserStore((s) => s.activePopover);
-  const omniboxOpen = useBrowserStore((s) => s.omniboxOpen);
-  const findBarOpen = useBrowserStore((s) => s.findBarOpen);
-  const activeTabId = useBrowserStore((s) => s.activeTabId);
-  const aiPanelOpen = useBrowserStore((s) => s.aiPanelOpen);
-  const splitView = useBrowserStore((s) => s.splitView);
-  const setSplitViewRatio = useBrowserStore((s) => s.setSplitViewRatio);
-  const closeSplitView = useBrowserStore((s) => s.closeSplitView);
-  const activeTab = useBrowserStore((s) =>
-    s.tabs.find((t) => t.id === s.activeTabId)
-  );
+  const bootstrap = useKovaStore((s) => s.bootstrap);
+  const setupListeners = useKovaStore((s) => s.setupListeners);
+  const initialized = useKovaStore((s) => s.initialized);
+  const tabs = useKovaStore((s) => s.tabs);
+  const activeTabId = useKovaStore((s) => s.activeTabId);
+  const isHtmlFullscreen = useKovaStore((s) => s.isHtmlFullscreen);
+  const splitView = useKovaStore((s) => s.splitView);
+  const closeSplitView = useKovaStore((s) => s.closeSplitView);
+  const privacyBlur = useKovaStore((s) => s.privacyBlur);
+  const togglePrivacyBlur = useKovaStore((s) => s.togglePrivacyBlur);
+  const layoutMode = useKovaStore((s) => s.layoutMode);
+  const sidebarCollapsed = useKovaStore((s) => s.sidebarCollapsed);
+  const aiPanelOpen = useKovaStore((s) => s.aiPanelOpen);
+  const findBarOpen = useKovaStore((s) => s.findBarOpen);
+  const toastMessage = useKovaStore((s) => s.toastMessage);
+  const screenshotPreview = useKovaStore((s) => s.screenshotPreview);
+  const dismissScreenshotPreview = useKovaStore((s) => s.dismissScreenshotPreview);
 
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [htmlFullscreen, setHtmlFullscreen] = useState(false);
+  const [draggingSplit, setDraggingSplit] = useState(false);
 
   useEffect(() => {
-    let cleanupTheme = () => {};
-    loadSettings().then((fn) => {
-      cleanupTheme = fn;
+    let cleanup: (() => void) | undefined;
+    setupListeners().then((fn) => {
+      cleanup = fn;
     });
-    initialize();
-    const unbind = bindEvents();
-
-    let disposed = false;
-    let unlistenFs = () => {};
-    listen<boolean>("html-fullscreen-changed", (ev) => {
-      if (!disposed) setHtmlFullscreen(Boolean(ev.payload));
-    })
-      .then((fn) => {
-        if (disposed) fn();
-        else unlistenFs = fn;
-      })
-      .catch(() => {});
-
-    const onFocus = () => setWindowFocused(true);
-    const onBlur = () => setWindowFocused(false);
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("blur", onBlur);
-
+    bootstrap();
     return () => {
-      disposed = true;
-      unlistenFs();
-      cleanupTheme();
-      unbind();
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("blur", onBlur);
+      cleanup?.();
     };
-  }, [loadSettings, initialize, bindEvents, setWindowFocused]);
+  }, [bootstrap, setupListeners]);
 
-  // Sync chrome layout metrics to Rust so synchronous WM_SIZE resizes always know insets
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? null,
+    [tabs, activeTabId]
+  );
+
+  const isStartPage = !activeTab || activeTab.url === "kova://start";
+
+  // Iron Law #4: RequestAnimationFrame-throttled ResizeObserver syncing strict Logical bounds
   useEffect(() => {
-    invoke("set_chrome_layout", {
-      tabLayout,
-      sidebarOpen,
-      findBarOpen,
-      aiPanelOpen,
-    }).catch(() => {});
-  }, [tabLayout, sidebarOpen, findBarOpen, aiPanelOpen]);
+    const el = viewportRef.current;
+    if (!el) return;
+    let raf = 0;
 
-  // Win32 Airspace protection: reference-counted overlay guard prevents leaked/clipped UI
-  useOverlayGuard("tab-overview", tabOverviewOpen);
-  useOverlayGuard("active-popover", activePopover !== "none");
-  useOverlayGuard("omnibox", omniboxOpen);
-
-  // Strict logical viewport synchronization (zero CSS lag)
-  useEffect(() => {
-    const syncBounds = () => {
-      const el = viewportRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const isExternalPage = Boolean(
-        (splitView && (splitView.leftTabId || splitView.rightTabId)) ||
-          (activeTab && activeTab.url !== "sequoia://start" && !activeTab.isSleeping)
-      );
-      const visible =
-        isExternalPage &&
-        !tabOverviewOpen &&
-        activePopover === "none" &&
-        !omniboxOpen;
-
-      invoke("sync_viewport_bounds", {
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.max(1, Math.round(rect.width)),
-        height: Math.max(1, Math.round(rect.height)),
-        visible,
-      }).catch(() => {});
+    const pushBounds = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const rect = el.getBoundingClientRect();
+        const shouldShowNative = !isStartPage && !privacyBlur;
+        invoke("sync_viewport_bounds", {
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+          visible: shouldShowNative,
+        }).catch(() => {});
+      });
     };
 
-    syncBounds();
-    const observer = new ResizeObserver(syncBounds);
-    if (viewportRef.current) {
-      observer.observe(viewportRef.current);
-    }
-    window.addEventListener("resize", syncBounds);
-
+    pushBounds();
+    const ro = new ResizeObserver(pushBounds);
+    ro.observe(el);
+    window.addEventListener("resize", pushBounds);
     return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", syncBounds);
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener("resize", pushBounds);
     };
-  }, [
-    sidebarOpen,
-    aiPanelOpen,
-    splitView,
-    tabLayout,
-    tabOverviewOpen,
-    activePopover,
-    omniboxOpen,
-    findBarOpen,
-    activeTabId,
-    activeTab?.url,
-    activeTab?.isSleeping,
-  ]);
+  }, [isStartPage, privacyBlur, layoutMode, sidebarCollapsed, aiPanelOpen, findBarOpen, splitView]);
 
-  const isStartPage = !splitView && (!activeTab || activeTab.url === "sequoia://start");
-
-  const startSplitDrag = (e: React.MouseEvent) => {
+  // Split-Screen drag handler with Iron Law #10 overlay shield
+  const handleStartSplitDrag = (e: React.MouseEvent) => {
     e.preventDefault();
-    const host = viewportRef.current;
-    if (!host || !splitView) return;
+    setDraggingSplit(true);
     invoke("push_overlay", { id: "split-drag" }).catch(() => {});
 
     const onMove = (ev: MouseEvent) => {
-      const rect = host.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const ratio = Math.min(0.75, Math.max(0.25, (ev.clientX - rect.left) / rect.width));
-      setSplitViewRatio(ratio);
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!rect || rect.width < 200) return;
+      const ratio = Math.max(0.25, Math.min(0.75, (ev.clientX - rect.left) / rect.width));
+      invoke("set_split_view_ratio", { ratio }).catch(() => {});
     };
+
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       window.removeEventListener("blur", onUp);
+      setDraggingSplit(false);
       invoke("pop_overlay", { id: "split-drag" }).catch(() => {});
     };
+
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     window.addEventListener("blur", onUp);
   };
 
+  if (!initialized) {
+    return (
+      <div className="w-full h-full bg-[var(--bg-chrome)] flex items-center justify-center text-[13px] text-[var(--text-secondary)]">
+        Starting Kova...
+      </div>
+    );
+  }
+
+  const leftSplitTab = splitView ? tabs.find((t) => t.id === splitView.leftTabId) : null;
+  const rightSplitTab = splitView ? tabs.find((t) => t.id === splitView.rightTabId) : null;
+
   return (
-    <div
-      data-theme={resolvedTheme}
-      data-surface={vibrancyMode === "solid" ? "solid" : "glass"}
-      data-private={activeTab?.isPrivate ? "true" : "false"}
-      className="h-full w-full flex overflow-hidden"
-    >
-      {!htmlFullscreen && <Sidebar />}
-
-      <div className="flex-1 flex flex-col min-w-0 h-full">
-        {!htmlFullscreen && (
-          <div className="relative z-[9999] shrink-0 pointer-events-auto select-none">
-            <Toolbar />
-            {tabLayout === "separate" && <SeparateTabBar />}
-            <FindInPageBar />
-            {splitView && (
-              <div
-                className="h-[26px] px-3 flex items-center justify-between text-[11px] border-b"
-                style={{
-                  backgroundColor: "var(--bg-toolbar)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <span>
-                  Split View Active ({Math.round(splitView.ratio * 100)}% /{" "}
-                  {100 - Math.round(splitView.ratio * 100)}%) — drag center divider to resize
-                </span>
-                <button
-                  type="button"
-                  onClick={() => closeSplitView()}
-                  className="px-2 py-0.5 rounded bg-[var(--tab-active-bg)] text-[var(--text-primary)] hover:opacity-85 font-medium"
-                >
-                  Exit Split View
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        <main
-          id="viewport-host"
-          ref={viewportRef}
-          className="relative flex-1 min-h-0 w-full overflow-hidden"
-        >
-          {isStartPage && <StartPage />}
+    <div className="relative w-full h-full flex flex-col overflow-hidden bg-[var(--bg-chrome)] text-[var(--text-primary)]">
+      {/* Top Chrome (Hidden only during HTML5 video/game Fullscreen) */}
+      {!isHtmlFullscreen && (
+        <>
+          <Titlebar />
+          <FindBar />
           {splitView && (
+            <div className="h-[28px] px-3 flex items-center justify-between bg-[var(--bg-chrome)] border-b border-[var(--border-hairline)] text-[11.5px] shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Columns2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span className="text-[var(--text-secondary)] truncate">
+                  Split View: <strong className="text-[var(--text-primary)]">{leftSplitTab?.title || "Left"}</strong>{" "}
+                  | <strong className="text-[var(--text-primary)]">{rightSplitTab?.title || "Right"}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={closeSplitView}
+                className="h-5 px-2 rounded bg-[var(--bg-hover)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] text-[11px] flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                Exit Split
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Main Middle Container */}
+      <div className="relative flex-1 min-h-0 flex overflow-hidden">
+        {!isHtmlFullscreen && <VerticalSidebar />}
+
+        {/* Webpage Viewport Host */}
+        <div ref={viewportRef} id="viewport-host" className="relative flex-1 min-w-0 h-full overflow-hidden">
+          {isStartPage && !privacyBlur && <StartPage />}
+
+          {splitView && !isStartPage && !privacyBlur && (
             <div
-              role="separator"
-              aria-orientation="vertical"
-              title="Drag to resize split tabs"
-              onMouseDown={startSplitDrag}
-              className="absolute top-0 bottom-0 z-20 w-[6px] cursor-col-resize bg-[var(--border-subtle)] hover:bg-[var(--accent-blue)] transition-colors"
-              style={{ left: `calc(${splitView.ratio * 100}% - 3px)` }}
+              onMouseDown={handleStartSplitDrag}
+              style={{ left: `calc(${(splitView.ratio * 100).toFixed(2)}% - 3px)` }}
+              title="Drag to resize Split Screen"
+              className="absolute top-0 bottom-0 w-1.5 z-30 cursor-col-resize bg-[var(--border-hairline)] hover:bg-[var(--accent)] transition-colors"
             />
           )}
-        </main>
+
+          {draggingSplit && <div className="fixed inset-0 z-[1200] cursor-col-resize" />}
+
+          {/* Privacy Blur Curtain */}
+          {privacyBlur && (
+            <div className="absolute inset-0 z-[800] bg-[var(--bg-chrome)]/95 flex flex-col items-center justify-center gap-3 p-6 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] flex items-center justify-center">
+                <Eye className="w-6 h-6 text-[var(--accent)]" />
+              </div>
+              <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                Privacy Screen Active
+              </h2>
+              <p className="text-[12.5px] text-[var(--text-secondary)] max-w-xs">
+                Open webpages are concealed. Press Ctrl+Shift+B or click below to resume viewing.
+              </p>
+              <button
+                type="button"
+                onClick={() => togglePrivacyBlur(false)}
+                className="h-9 px-4 rounded-xl bg-[var(--accent)] text-white text-[12.5px] font-medium cursor-pointer"
+              >
+                Reveal Webpages
+              </button>
+            </div>
+          )}
+        </div>
+
+        {!isHtmlFullscreen && <KovaAiPanel />}
       </div>
 
-      {!htmlFullscreen && <KovaAiPanel />}
-
+      {/* Anchored Popovers & Global Modals */}
+      <OverflowMenu />
+      <ShieldPopover />
       <DownloadsPopover />
-      <PrivacyPopover />
-      <UserscriptsPopover />
-      <PerformancePopover />
+      <NotesPopover />
+      <CommandPalette />
+      <BookmarksHistoryModal />
       <BraveMigratorModal />
       <SettingsModal />
-      <TabOverview />
-      <CommandPalette />
+      <ContextMenu />
       <AiConfirmationModal />
+
+      {/* Screenshot Preview Toast */}
+      {screenshotPreview && (
+        <div
+          style={{ boxShadow: "var(--shadow-popover)" }}
+          className="fixed bottom-4 right-4 z-[1800] w-[260px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] p-2.5"
+        >
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[11.5px] font-semibold text-[var(--text-primary)]">
+              Screenshot Saved
+            </span>
+            <button
+              type="button"
+              onClick={dismissScreenshotPreview}
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <img
+            src={screenshotPreview.dataUrl}
+            alt="Screenshot preview"
+            className="w-full h-28 object-cover rounded-lg border border-[var(--border-hairline)] mb-2"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              invoke("show_in_explorer", { filepath: screenshotPreview.path }).catch(() => {})
+            }
+            className="w-full h-7 rounded-lg bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] text-[11.5px] text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            Show in Folder
+          </button>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div
+          style={{ boxShadow: "var(--shadow-popover)" }}
+          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-[1900] px-4 py-2 rounded-xl border text-[12.5px] font-medium ${
+            toastMessage.kind === "error"
+              ? "bg-[var(--bg-surface)] border-[var(--danger)] text-[var(--danger)]"
+              : toastMessage.kind === "success"
+              ? "bg-[var(--bg-surface)] border-[var(--shield-green)] text-[var(--shield-green)]"
+              : "bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-primary)]"
+          }`}
+        >
+          {toastMessage.text}
+        </div>
+      )}
     </div>
   );
 }
+
+export default App;

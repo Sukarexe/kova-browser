@@ -1,137 +1,1080 @@
-import { useEffect, useState } from "react";
-import type { ReactNode } from "react";
+import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
-  BridgeIcon,
-  CodeIcon,
-  GearIcon,
-  ImageIcon,
-  PersonCircleIcon,
-  PuzzleIcon,
-  ShieldIcon,
-  SparklesIcon,
-  TabOverviewIcon,
-  XMarkIcon,
-} from "../icons/SFSymbols";
-import {
-  type SettingsTabId,
-  useBrowserStore,
-} from "../../store/useBrowserStore";
-import { AgentBridgesSettings } from "./AgentBridgesSettings";
-import { AppearanceSettings } from "./AppearanceSettings";
-import { ExtensionsSettings } from "./ExtensionsSettings";
-import { GeneralSettings } from "./GeneralSettings";
-import { KovaAiSettings } from "./KovaAiSettings";
-import { PrivacySettings } from "./PrivacySettings";
-import { ProfilesSettings } from "./ProfilesSettings";
-import { TabsSettings } from "./TabsSettings";
-import { UserscriptsSettings } from "./UserscriptsSettings";
+  Bot,
+  Cable,
+  CheckCircle2,
+  Code2,
+  Copy,
+  Cpu,
+  Globe,
+  Import,
+  Layout,
+  Palette,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  Shield,
+  Sparkles,
+  Trash2,
+  X,
+  Zap,
+} from "lucide-react";
+import { SEARCH_ENGINES, useKovaStore, type SettingsTabId } from "../../store/useKovaStore";
+import { useOverlayGuard } from "../../hooks/useOverlayGuard";
+import type {
+  AgentBridgeStatus,
+  AgentBridgeTestResult,
+  DefaultBrowserStatus,
+  LayoutMode,
+  SearchEngineId,
+  SurfaceMode,
+  ThemeMode,
+} from "../../types/kova";
 
-const TABS: Array<{ id: SettingsTabId; label: string; icon: ReactNode }> = [
-  { id: "general", label: "General", icon: <GearIcon size={17} /> },
-  { id: "tabs", label: "Tabs", icon: <TabOverviewIcon size={17} /> },
-  { id: "privacy", label: "Privacy", icon: <ShieldIcon size={17} /> },
-  { id: "profiles", label: "Profiles", icon: <PersonCircleIcon size={17} /> },
-  { id: "extensions", label: "Extensions", icon: <PuzzleIcon size={17} /> },
-  { id: "userscripts", label: "Userscripts", icon: <CodeIcon size={17} /> },
-  { id: "bridges", label: "Bridges", icon: <BridgeIcon size={17} /> },
-  { id: "ai", label: "Kova AI", icon: <SparklesIcon size={17} /> },
-  { id: "appearance", label: "Appearance", icon: <ImageIcon size={17} /> },
+const TABS: { id: SettingsTabId; label: string; icon: React.ReactNode }[] = [
+  { id: "general", label: "General", icon: <Globe className="w-4 h-4" /> },
+  { id: "appearance", label: "Appearance", icon: <Palette className="w-4 h-4" /> },
+  { id: "shield", label: "Kova Shield", icon: <Shield className="w-4 h-4" /> },
+  { id: "ai", label: "Kova AI", icon: <Sparkles className="w-4 h-4" /> },
+  { id: "extensions", label: "Extensions", icon: <Puzzle className="w-4 h-4" /> },
+  { id: "migrator", label: "Brave Import", icon: <Import className="w-4 h-4" /> },
+  { id: "bridges", label: "Agent Bridges", icon: <Cable className="w-4 h-4" /> },
 ];
 
-export function SettingsModal() {
-  const activePopover = useBrowserStore((s) => s.activePopover);
-  const setActivePopover = useBrowserStore((s) => s.setActivePopover);
-  const settingsInitialTab = useBrowserStore((s) => s.settingsInitialTab);
+export const SettingsModal: React.FC = () => {
+  const open = useKovaStore((s) => s.settingsOpen);
+  const close = useKovaStore((s) => s.closeSettings);
+  const activeTab = useKovaStore((s) => s.settingsTab);
+  const openSettings = useKovaStore((s) => s.openSettings);
 
-  const [activeTab, setActiveTab] = useState<SettingsTabId>(settingsInitialTab);
+  const theme = useKovaStore((s) => s.theme);
+  const surfaceMode = useKovaStore((s) => s.surfaceMode);
+  const layoutMode = useKovaStore((s) => s.layoutMode);
+  const searchEngine = useKovaStore((s) => s.searchEngine);
+  const setTheme = useKovaStore((s) => s.setTheme);
+  const setSurfaceMode = useKovaStore((s) => s.setSurfaceMode);
+  const setLayoutMode = useKovaStore((s) => s.setLayoutMode);
+  const setSearchEngine = useKovaStore((s) => s.setSearchEngine);
+
+  const perfStats = useKovaStore((s) => s.perfStats);
+  const refreshPerfStats = useKovaStore((s) => s.refreshPerfStats);
+  const purgeRamNow = useKovaStore((s) => s.purgeRamNow);
+  const setPerformanceMode = useKovaStore((s) => s.setPerformanceMode);
+
+  const shield = useKovaStore((s) => s.shield);
+  const toggleShieldGlobal = useKovaStore((s) => s.toggleShieldGlobal);
+  const toggleShieldDomain = useKovaStore((s) => s.toggleShieldDomain);
+  const addShieldRule = useKovaStore((s) => s.addShieldRule);
+  const removeShieldRule = useKovaStore((s) => s.removeShieldRule);
+  const syncShieldLists = useKovaStore((s) => s.syncShieldLists);
+
+  const aiConfig = useKovaStore((s) => s.aiConfig);
+  const refreshAiConfig = useKovaStore((s) => s.refreshAiConfig);
+
+  const extensions = useKovaStore((s) => s.extensions);
+  const userscripts = useKovaStore((s) => s.userscripts);
+  const refreshExtensions = useKovaStore((s) => s.refreshExtensions);
+  const refreshUserscripts = useKovaStore((s) => s.refreshUserscripts);
+  const setMigratorOpen = useKovaStore((s) => s.setMigratorOpen);
+  const showToast = useKovaStore((s) => s.showToast);
+
+  useOverlayGuard("settings-modal", open);
+
+  // Local sub-tab states
+  const [defaultBrowser, setDefaultBrowser] = useState<DefaultBrowserStatus | null>(null);
+  const [newRule, setNewRule] = useState("");
+  const [syncingShield, setSyncingShield] = useState(false);
+
+  // AI tab states
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [modelInput, setModelInput] = useState(aiConfig.model);
+  const [wakeInput, setWakeInput] = useState(aiConfig.wakeWord);
+  const [ttsEnabled, setTtsEnabled] = useState(aiConfig.ttsEnabled);
+  const [ttsSpeed, setTtsSpeed] = useState(aiConfig.ttsSpeed);
+  const [ttsVoice, setTtsVoice] = useState(aiConfig.ttsVoice);
+  const [aiTestMsg, setAiTestMsg] = useState<string>("");
+  const [testingKey, setTestingKey] = useState(false);
+
+  // Userscript editor
+  const [usName, setUsName] = useState("");
+  const [usPattern, setUsPattern] = useState("*://*/*");
+  const [usCode, setUsCode] = useState("");
+
+  // Agent bridge states
+  const [bridgeStatus, setBridgeStatus] = useState<AgentBridgeStatus | null>(null);
+  const [cdpPort, setCdpPort] = useState(9222);
+  const [mcpPort, setMcpPort] = useState(9333);
+  const [bridgeTest, setBridgeTest] = useState<AgentBridgeTestResult | null>(null);
 
   useEffect(() => {
-    if (activePopover === "settings") {
-      setActiveTab(settingsInitialTab);
-    }
-  }, [activePopover, settingsInitialTab]);
+    if (!open) return;
+    refreshPerfStats();
+    refreshExtensions();
+    refreshUserscripts();
+    invoke<DefaultBrowserStatus>("check_default_browser")
+      .then(setDefaultBrowser)
+      .catch(() => {});
+    invoke<AgentBridgeStatus>("get_agent_bridge_status")
+      .then((b) => {
+        setBridgeStatus(b);
+        setCdpPort(b.cdpPort);
+        setMcpPort(b.mcpPort);
+      })
+      .catch(() => {});
+    setModelInput(aiConfig.model);
+    setWakeInput(aiConfig.wakeWord);
+    setTtsEnabled(aiConfig.ttsEnabled);
+    setTtsSpeed(aiConfig.ttsSpeed);
+    setTtsVoice(aiConfig.ttsVoice);
+    setAiTestMsg("");
+  }, [open, aiConfig.model, aiConfig.wakeWord]);
 
-  if (activePopover !== "settings") return null;
+  if (!open) return null;
+
+  const voices =
+    typeof window !== "undefined" && "speechSynthesis" in window
+      ? window.speechSynthesis.getVoices()
+      : [];
 
   return (
     <div
-      className="sequoia-fade-enter fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-md p-4"
-      onClick={() => setActivePopover("none")}
+      className="fixed inset-0 z-[1500] bg-black/65 flex items-center justify-center p-4"
+      onClick={close}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-[740px] max-w-[94vw] h-[540px] max-h-[88vh] rounded-[14px] flex flex-col overflow-hidden backdrop-blur-3xl"
-        style={{
-          backgroundColor: "var(--bg-popover)",
-          boxShadow: "var(--shadow-popover)",
-        }}
+        style={{ boxShadow: "var(--shadow-popover)" }}
+        className="w-full max-w-[880px] h-[78vh] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] flex overflow-hidden"
       >
-        {/* macOS Preferences Header + Icon Tab Strip */}
-        <div
-          className="px-4 pt-3 pb-2.5 border-b shrink-0"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="w-6" />
-            <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-              Kova Settings
-            </span>
-            <button
-              type="button"
-              aria-label="Close Settings"
-              onClick={() => setActivePopover("none")}
-              className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--tab-hover-bg)]"
-            >
-              <XMarkIcon size={12} />
-            </button>
+        {/* Left Nav Rail */}
+        <div className="w-[210px] shrink-0 bg-[var(--bg-chrome)] border-r border-[var(--border-hairline)] p-3 flex flex-col">
+          <div className="px-2.5 py-2 mb-2">
+            <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">Kova Settings</h2>
+            <p className="text-[11px] font-mono text-[var(--text-muted)]">v2.0.0</p>
           </div>
 
-          <div className="flex items-center justify-center gap-1.5 flex-wrap">
-            {TABS.map((tab) => {
-              const selected = activeTab === tab.id;
+          <div className="space-y-1 flex-1">
+            {TABS.map((t) => {
+              const active = t.id === activeTab;
               return (
                 <button
-                  key={tab.id}
+                  key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className="flex flex-col items-center gap-1 px-2.5 py-1.5 rounded-[8px] transition-colors min-w-[68px]"
-                  style={{
-                    backgroundColor: selected
-                      ? "var(--tab-active-bg)"
-                      : "transparent",
-                    color: selected
-                      ? "var(--accent-blue)"
-                      : "var(--text-secondary)",
-                    boxShadow: selected
-                      ? "inset 0 0 0 0.5px var(--border-subtle)"
-                      : undefined,
-                  }}
+                  onClick={() => openSettings(t.id)}
+                  className={`w-full h-9 px-3 rounded-xl flex items-center gap-2.5 text-[12.5px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  }`}
                 >
-                  {tab.icon}
-                  <span className="text-[11px] font-medium">{tab.label}</span>
+                  {t.icon}
+                  <span>{t.label}</span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Settings Body */}
-        <div className="flex-1 overflow-y-auto sequoia-scroll p-6">
-          {activeTab === "general" && <GeneralSettings />}
-          {activeTab === "tabs" && <TabsSettings />}
-          {activeTab === "privacy" && <PrivacySettings />}
-          {activeTab === "profiles" && <ProfilesSettings />}
-          {activeTab === "extensions" && (
-            <ExtensionsSettings
-              onSwitchToUserscripts={() => setActiveTab("userscripts")}
-            />
-          )}
-          {activeTab === "userscripts" && <UserscriptsSettings />}
-          {activeTab === "bridges" && <AgentBridgesSettings />}
-          {activeTab === "ai" && <KovaAiSettings />}
-          {activeTab === "appearance" && <AppearanceSettings />}
+        {/* Right Panel Content */}
+        <div className="flex-1 flex flex-col min-w-0">
+          <div className="h-12 px-5 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0">
+            <span className="text-[13.5px] font-semibold text-[var(--text-primary)] capitalize">
+              {TABS.find((t) => t.id === activeTab)?.label}
+            </span>
+            <button
+              type="button"
+              onClick={close}
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-5 space-y-6">
+            {/* GENERAL TAB */}
+            {activeTab === "general" && (
+              <>
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                        Default Windows Browser
+                      </h3>
+                      <p className="text-[12px] text-[var(--text-secondary)]">
+                        Register Kova under HKCU and set it as default for http/https/html links
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                        defaultBrowser?.isDefault
+                          ? "bg-[var(--shield-soft)] text-[var(--shield-green)]"
+                          : "bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {defaultBrowser?.isDefault ? "Default Browser" : "Not Default"}
+                    </span>
+                  </div>
+
+                  {defaultBrowser?.isDebugBuild && (
+                    <p className="text-[11px] font-mono text-[var(--warning)]">
+                      Running debug executable: {defaultBrowser.exePath}
+                    </p>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const status = await invoke<DefaultBrowserStatus>("set_default_browser");
+                          setDefaultBrowser(status);
+                          showToast("Kova registered — confirm in Windows Default Apps", "success");
+                        } catch (err) {
+                          showToast(String(err), "error");
+                        }
+                      }}
+                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer"
+                    >
+                      Make Kova Default Browser
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        invoke<DefaultBrowserStatus>("check_default_browser")
+                          .then(setDefaultBrowser)
+                          .catch(() => {})
+                      }
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Recheck Status
+                    </button>
+                  </div>
+                </section>
+
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-2.5">
+                  <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                    Search Engine
+                  </h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(Object.keys(SEARCH_ENGINES) as SearchEngineId[]).map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setSearchEngine(id)}
+                        className={`h-9 rounded-lg border text-[12.5px] font-medium cursor-pointer ${
+                          searchEngine === id
+                            ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]"
+                            : "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {SEARCH_ENGINES[id].name}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Cpu className="w-4 h-4 text-[var(--accent)]" />
+                      <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                        RAM Turbo &amp; Tab Hibernation
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={purgeRamNow}
+                      className="h-8 px-3 rounded-lg bg-[var(--shield-soft)] text-[var(--shield-green)] hover:opacity-90 text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      Purge RAM Now
+                    </button>
+                  </div>
+
+                  {perfStats && (
+                    <div className="grid grid-cols-3 gap-2 text-[12px]">
+                      <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                        <div className="kova-num text-[16px] font-semibold text-[var(--text-primary)]">
+                          {perfStats.ramMb.toFixed(0)} MB
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">Process Working Set</div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                        <div className="kova-num text-[16px] font-semibold text-[var(--text-primary)]">
+                          {perfStats.activeWebviews}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">Live WebViews</div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                        <div className="kova-num text-[16px] font-semibold text-[var(--shield-green)]">
+                          {perfStats.sleepingTabs}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">Sleeping Tabs</div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: "ultra_low_ram", label: "Ultra-Low RAM (2GB)" },
+                      { id: "balanced", label: "Balanced (Default)" },
+                      { id: "max_speed", label: "Max Speed" },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPerformanceMode(m.id)}
+                        className={`h-9 px-2 rounded-lg border text-[12px] font-medium cursor-pointer ${
+                          perfStats?.performanceMode === m.id
+                            ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]"
+                            : "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* APPEARANCE TAB */}
+            {activeTab === "appearance" && (
+              <>
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                    Color Theme
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(["dark", "light"] as ThemeMode[]).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setTheme(t)}
+                        className={`p-3 rounded-xl border text-left cursor-pointer ${
+                          theme === t
+                            ? "bg-[var(--accent-soft)] border-[var(--accent)]"
+                            : "bg-[var(--bg-surface)] border-[var(--border-hairline)]"
+                        }`}
+                      >
+                        <div className="text-[13px] font-semibold text-[var(--text-primary)] capitalize">
+                          {t === "dark" ? "Obsidian Dark" : "Porcelain Light"}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          {t === "dark" ? "#0b0c0f flagship obsidian" : "#f2f3f6 clean light"}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                    Window Surface
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        {
+                          id: "solid",
+                          title: "Solid (No Glass)",
+                          desc: "100% opaque zero bleed-through & zero drag lag",
+                        },
+                        {
+                          id: "glass",
+                          title: "Subtle Glass",
+                          desc: "Hardware Mica / Blur vibrancy backdrop",
+                        },
+                      ] as { id: SurfaceMode; title: string; desc: string }[]
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setSurfaceMode(s.id)}
+                        className={`p-3 rounded-xl border text-left cursor-pointer ${
+                          surfaceMode === s.id
+                            ? "bg-[var(--accent-soft)] border-[var(--accent)]"
+                            : "bg-[var(--bg-surface)] border-[var(--border-hairline)]"
+                        }`}
+                      >
+                        <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                          {s.title}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">{s.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Layout className="w-4 h-4 text-[var(--accent)]" />
+                    <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      Navigation Layout
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: "compact", title: "Compact (38px)" },
+                        { id: "separate", title: "Separate (72px)" },
+                        { id: "vertical", title: "Vertical Sidebar" },
+                      ] as { id: LayoutMode; title: string }[]
+                    ).map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => setLayoutMode(l.id)}
+                        className={`h-10 rounded-xl border text-[12.5px] font-medium cursor-pointer ${
+                          layoutMode === l.id
+                            ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--text-primary)]"
+                            : "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {l.title}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* KOVA SHIELD TAB */}
+            {activeTab === "shield" && (
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] flex items-center justify-between">
+                  <div>
+                    <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      Kova Shield Engine ({shield.ruleCount} Active Rules)
+                    </div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">
+                      Total blocked: {shield.totalBlocked.toLocaleString()} · Sub-5µs Reverse-Domain Trie + YouTube Root Stripper
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={syncingShield}
+                      onClick={async () => {
+                        setSyncingShield(true);
+                        try {
+                          const cnt = await syncShieldLists();
+                          showToast(`Synced filter lists (${cnt} rules)`, "success");
+                        } catch (err) {
+                          showToast(String(err), "error");
+                        } finally {
+                          setSyncingShield(false);
+                        }
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncingShield ? "animate-spin" : ""}`} />
+                      Sync Lists
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleShieldGlobal}
+                      className={`h-8 px-3 rounded-lg text-[12px] font-medium cursor-pointer ${
+                        shield.globalEnabled
+                          ? "bg-[var(--shield-green)] text-white"
+                          : "bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {shield.globalEnabled ? "Enabled" : "Disabled"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <h4 className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    Custom Block Rules (Domain or ||domain^)
+                  </h4>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!newRule.trim()) return;
+                      await addShieldRule(newRule.trim());
+                      setNewRule("");
+                    }}
+                    className="flex gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={newRule}
+                      onChange={(e) => setNewRule(e.target.value)}
+                      placeholder="e.g. ads.example.com"
+                      className="flex-1 h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] font-mono text-[var(--text-primary)] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium cursor-pointer"
+                    >
+                      Add Rule
+                    </button>
+                  </form>
+                  <div className="flex flex-wrap gap-1.5">
+                    {shield.customRules.map((r) => (
+                      <span
+                        key={r}
+                        className="px-2 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] font-mono flex items-center gap-1.5"
+                      >
+                        {r}
+                        <button
+                          type="button"
+                          onClick={() => removeShieldRule(r)}
+                          className="text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-2">
+                  <h4 className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    Paused / Whitelisted Sites
+                  </h4>
+                  {shield.whitelistedDomains.length === 0 ? (
+                    <p className="text-[12px] text-[var(--text-muted)]">No whitelisted domains.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {shield.whitelistedDomains.map((d) => (
+                        <span
+                          key={d}
+                          className="px-2 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] font-mono flex items-center gap-1.5"
+                        >
+                          {d}
+                          <button
+                            type="button"
+                            onClick={() => toggleShieldDomain(d)}
+                            className="text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* KOVA AI TAB */}
+            {activeTab === "ai" && (
+              <div className="space-y-4">
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      Google Gemini API Key (Win32 DPAPI Encrypted)
+                    </h3>
+                    {aiConfig.hasApiKey && (
+                      <span className="text-[11px] font-mono text-[var(--shield-green)]">
+                        Stored: {aiConfig.apiKeyHint}
+                      </span>
+                    )}
+                  </div>
+
+                  <input
+                    type="password"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder={
+                      aiConfig.hasApiKey
+                        ? "Enter new Gemini API key to replace existing key"
+                        : "Paste Gemini API key (AIza...)"
+                    }
+                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12.5px] font-mono text-[var(--text-primary)] outline-none"
+                  />
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] text-[var(--text-secondary)] block mb-1">
+                        Model Name
+                      </label>
+                      <input
+                        type="text"
+                        value={modelInput}
+                        onChange={(e) => setModelInput(e.target.value)}
+                        list="kova-gemini-models"
+                        className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] font-mono text-[var(--text-primary)] outline-none"
+                      />
+                      <datalist id="kova-gemini-models">
+                        <option value="gemini-2.5-flash" />
+                        <option value="gemini-2.5-pro" />
+                      </datalist>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] text-[var(--text-secondary)] block mb-1">
+                        Assistant / Wake Name
+                      </label>
+                      <input
+                        type="text"
+                        value={wakeInput}
+                        onChange={(e) => setWakeInput(e.target.value)}
+                        className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4 pt-1 text-[12px]">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={ttsEnabled}
+                        onChange={(e) => setTtsEnabled(e.target.checked)}
+                      />
+                      Speak replies (TTS)
+                    </label>
+
+                    <label className="flex items-center gap-2">
+                      Speed:
+                      <input
+                        type="range"
+                        min="0.75"
+                        max="1.5"
+                        step="0.05"
+                        value={ttsSpeed}
+                        onChange={(e) => setTtsSpeed(parseFloat(e.target.value))}
+                      />
+                      <span className="font-mono">{ttsSpeed.toFixed(2)}x</span>
+                    </label>
+
+                    {voices.length > 0 && (
+                      <select
+                        value={ttsVoice}
+                        onChange={(e) => setTtsVoice(e.target.value)}
+                        className="h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] max-w-[200px]"
+                      >
+                        <option value="">Auto Arabic/English Voice</option>
+                        {voices.map((v) => (
+                          <option key={v.name} value={v.name}>
+                            {v.name} ({v.lang})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await invoke("save_ai_config", {
+                            apiKey: apiKeyInput.trim() || null,
+                            model: modelInput.trim() || "gemini-2.5-flash",
+                            wakeWord: wakeInput.trim() || "Jarvis",
+                            ttsEnabled,
+                            ttsSpeed,
+                            ttsVoice,
+                          });
+                          setApiKeyInput("");
+                          await refreshAiConfig();
+                          showToast("Kova AI settings saved cleanly", "success");
+                        } catch (err) {
+                          showToast(String(err), "error");
+                        }
+                      }}
+                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer"
+                    >
+                      Save AI Config
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={testingKey}
+                      onClick={async () => {
+                        setTestingKey(true);
+                        setAiTestMsg("");
+                        try {
+                          const msg = await invoke<string>("test_gemini_key", {
+                            apiKey: apiKeyInput.trim(),
+                            model: modelInput.trim() || "gemini-2.5-flash",
+                          });
+                          setAiTestMsg(msg);
+                        } catch (err) {
+                          setAiTestMsg(String(err));
+                        } finally {
+                          setTestingKey(false);
+                        }
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {testingKey ? "Testing..." : "Test Gemini Connection"}
+                    </button>
+                  </div>
+
+                  {aiTestMsg && (
+                    <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] font-mono text-[var(--text-primary)]">
+                      {aiTestMsg}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {/* EXTENSIONS & USERSCRIPTS TAB */}
+            {activeTab === "extensions" && (
+              <div className="space-y-5">
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                        Unpacked Chrome Extensions
+                      </h3>
+                      <p className="text-[11.5px] text-[var(--text-secondary)]">
+                        Load manifest.json folders via native WebView2 or Kova content-script engine
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const picked = await openDialog({ directory: true, multiple: false }).catch(
+                          () => null
+                        );
+                        if (typeof picked !== "string" || !picked) return;
+                        try {
+                          await invoke("install_unpacked_extension", { folderPath: picked });
+                          await refreshExtensions();
+                          showToast("Extension installed cleanly", "success");
+                        } catch (err) {
+                          showToast(String(err), "error");
+                        }
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Load Unpacked Folder
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {extensions.map((ext) => (
+                      <div
+                        key={ext.id}
+                        className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                            {ext.name} <span className="font-mono text-[11px] text-[var(--text-muted)]">v{ext.version}</span>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                            {ext.description || ext.path}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await invoke("toggle_extension", { id: ext.id }).catch(() => {});
+                              await refreshExtensions();
+                            }}
+                            className={`h-7 px-2.5 rounded-md text-[11px] font-medium cursor-pointer ${
+                              ext.enabled
+                                ? "bg-[var(--shield-soft)] text-[var(--shield-green)]"
+                                : "bg-[var(--bg-hover)] text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {ext.enabled ? "Enabled" : "Disabled"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await invoke("remove_extension", { id: ext.id }).catch(() => {});
+                              await refreshExtensions();
+                            }}
+                            className="p-1 rounded hover:bg-[var(--danger-soft)] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Code2 className="w-4 h-4 text-[var(--accent)]" />
+                    <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      Built-in Userscripts
+                    </h3>
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!usName.trim() || !usCode.trim()) return;
+                      await invoke("save_userscript", {
+                        id: null,
+                        name: usName.trim(),
+                        matchPattern: usPattern.trim() || "*://*/*",
+                        code: usCode,
+                        enabled: true,
+                      }).catch((err) => showToast(String(err), "error"));
+                      setUsName("");
+                      setUsCode("");
+                      await refreshUserscripts();
+                    }}
+                    className="space-y-2"
+                  >
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={usName}
+                        onChange={(e) => setUsName(e.target.value)}
+                        placeholder="Script Name"
+                        className="h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={usPattern}
+                        onChange={(e) => setUsPattern(e.target.value)}
+                        placeholder="Match URL pattern (*://*/*)"
+                        className="h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] font-mono text-[var(--text-primary)] outline-none"
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={usCode}
+                      onChange={(e) => setUsCode(e.target.value)}
+                      placeholder="// JavaScript executed on matching domains"
+                      className="w-full p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] font-mono text-[var(--text-primary)] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium cursor-pointer"
+                    >
+                      Save Userscript
+                    </button>
+                  </form>
+
+                  <div className="space-y-1.5">
+                    {userscripts.map((u) => (
+                      <div
+                        key={u.id}
+                        className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between"
+                      >
+                        <div>
+                          <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                            {u.name}
+                          </div>
+                          <div className="text-[11px] font-mono text-[var(--text-secondary)]">
+                            {u.matchPattern}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await invoke("toggle_userscript", { id: u.id });
+                              await refreshUserscripts();
+                            }}
+                            className={`h-7 px-2 rounded-md text-[11px] cursor-pointer ${
+                              u.enabled
+                                ? "bg-[var(--shield-soft)] text-[var(--shield-green)]"
+                                : "bg-[var(--bg-hover)] text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {u.enabled ? "On" : "Off"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await invoke("delete_userscript", { id: u.id });
+                              await refreshUserscripts();
+                            }}
+                            className="p-1 text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* BRAVE IMPORT TAB */}
+            {activeTab === "migrator" && (
+              <div className="p-5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <Import className="w-5 h-5 text-[#f97316]" />
+                  <div>
+                    <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                      Import Everything from Brave Browser
+                    </h3>
+                    <p className="text-[12px] text-[var(--text-secondary)]">
+                      Migrate bookmarks, history, last open tabs (sleeping), passwords CSV, and session cookies.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMigratorOpen(true)}
+                  className="h-9 px-4 rounded-xl bg-[#f97316] hover:opacity-90 text-white text-[12.5px] font-medium cursor-pointer"
+                >
+                  Launch Brave Migrator Wizard
+                </button>
+              </div>
+            )}
+
+            {/* AGENT BRIDGES TAB */}
+            {activeTab === "bridges" && bridgeStatus && (
+              <div className="space-y-4">
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Bot className="w-4 h-4 text-[var(--accent)]" />
+                      <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                        Localhost CDP &amp; MCP Bridge
+                      </h3>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono ${
+                        bridgeStatus.running
+                          ? "bg-[var(--shield-soft)] text-[var(--shield-green)]"
+                          : "bg-[var(--bg-hover)] text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {bridgeStatus.running ? "127.0.0.1 LISTENING" : "OFFLINE"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 text-[12px]">
+                    <div>
+                      <label className="text-[11px] text-[var(--text-secondary)] block mb-1">
+                        CDP Port (127.0.0.1)
+                      </label>
+                      <input
+                        type="number"
+                        value={cdpPort}
+                        onChange={(e) => setCdpPort(parseInt(e.target.value, 10) || 9222)}
+                        className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[var(--text-secondary)] block mb-1">
+                        MCP Port (127.0.0.1)
+                      </label>
+                      <input
+                        type="number"
+                        value={mcpPort}
+                        onChange={(e) => setMcpPort(parseInt(e.target.value, 10) || 9333)}
+                        className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono text-[var(--text-primary)]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const updated = await invoke<AgentBridgeStatus>(
+                          "update_agent_bridge_config",
+                          {
+                            enabled: true,
+                            cdpPort,
+                            mcpPort,
+                          }
+                        );
+                        setBridgeStatus(updated);
+                        showToast("Bridge ports saved (restart for CDP flag changes)", "info");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Save Ports
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const msg = await invoke<string>("auto_link_codex");
+                          showToast(msg, "success");
+                        } catch (err) {
+                          showToast(String(err), "error");
+                        }
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium cursor-pointer"
+                    >
+                      Auto-Link Codex
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const msg = await invoke<string>("auto_link_antigravity");
+                          showToast(msg, "success");
+                        } catch (err) {
+                          showToast(String(err), "error");
+                        }
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-[12px] font-medium cursor-pointer"
+                    >
+                      Auto-Link Antigravity
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(bridgeStatus.mcpJsonSnippet);
+                        showToast("Copied MCP JSON snippet", "success");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy MCP JSON
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await invoke<AgentBridgeTestResult>(
+                          "test_agent_bridge_connection"
+                        );
+                        setBridgeTest(res);
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--shield-soft)] text-[var(--shield-green)] text-[12px] font-medium cursor-pointer"
+                    >
+                      Test Live Connection
+                    </button>
+                  </div>
+
+                  {bridgeTest && (
+                    <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11.5px] font-mono space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 ${
+                            bridgeTest.cdpOk ? "text-[var(--shield-green)]" : "text-[var(--warning)]"
+                          }`}
+                        />
+                        <span>
+                          CDP: {bridgeTest.cdpOk ? bridgeTest.cdpBrowser || "Reachable" : "Offline"}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 ${
+                            bridgeTest.mcpOk ? "text-[var(--shield-green)]" : "text-[var(--danger)]"
+                          }`}
+                        />
+                        <span>MCP: {bridgeTest.message}</span>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
   );
-}
+};

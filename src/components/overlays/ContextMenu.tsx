@@ -1,105 +1,108 @@
-import { useEffect, useRef } from "react";
-import type { ReactNode } from "react";
+import React from "react";
+import { Copy, Moon, Pin, RotateCw, VolumeX, X } from "lucide-react";
+import { useKovaStore } from "../../store/useKovaStore";
 import { useOverlayGuard } from "../../hooks/useOverlayGuard";
-import { CheckIcon } from "../icons/SFSymbols";
 
-export interface ContextMenuItem {
-  id: string;
-  label?: string;
-  shortcut?: string;
-  icon?: ReactNode;
-  checked?: boolean;
-  danger?: boolean;
-  divider?: boolean;
-  disabled?: boolean;
-  onSelect?: () => void;
-}
+export const ContextMenu: React.FC = () => {
+  const menu = useKovaStore((s) => s.tabContextMenu);
+  const setMenu = useKovaStore((s) => s.setTabContextMenu);
+  const tabs = useKovaStore((s) => s.tabs);
 
-interface ContextMenuProps {
-  x: number;
-  y: number;
-  items: ContextMenuItem[];
-  onClose: () => void;
-}
+  const reloadTab = useKovaStore((s) => s.reloadTab);
+  const togglePinTab = useKovaStore((s) => s.togglePinTab);
+  const toggleMuteTab = useKovaStore((s) => s.toggleMuteTab);
+  const duplicateTab = useKovaStore((s) => s.duplicateTab);
+  const sleepTab = useKovaStore((s) => s.sleepTab);
+  const closeTab = useKovaStore((s) => s.closeTab);
 
-export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
-  useOverlayGuard("context-menu", true);
-  const menuRef = useRef<HTMLDivElement>(null);
+  useOverlayGuard("tab-context-menu", Boolean(menu));
 
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
+  if (!menu) return null;
+  const tab = tabs.find((t) => t.id === menu.tabId);
+  if (!tab) return null;
 
-  const clampedX = Math.min(x, Math.max(8, window.innerWidth - 210));
-  const clampedY = Math.min(y, Math.max(8, window.innerHeight - 280));
+  const btnCls =
+    "w-full px-3 py-1.5 rounded-lg flex items-center gap-2 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left";
 
   return (
-    <div
-      ref={menuRef}
-      onClick={(e) => e.stopPropagation()}
-      className="sequoia-popover-enter fixed z-50 min-w-[196px] max-w-[260px] rounded-[10px] p-1.5 backdrop-blur-2xl"
-      style={{
-        left: clampedX,
-        top: clampedY,
-        backgroundColor: "var(--bg-popover)",
-        boxShadow: "var(--shadow-popover)",
-      }}
-    >
-      {items.map((item) => {
-        if (item.divider) {
-          return (
-            <div
-              key={item.id}
-              className="my-1 h-[1px]"
-              style={{ backgroundColor: "var(--border-subtle)" }}
-            />
-          );
-        }
-
-        return (
-          <button
-            key={item.id}
-            type="button"
-            disabled={item.disabled}
-            onClick={() => {
-              item.onSelect?.();
-              onClose();
-            }}
-            className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-[6px] text-[12.5px] transition-colors disabled:opacity-40 ${
-              item.danger
-                ? "text-[#FF453A] hover:bg-[#FF453A] hover:text-white"
-                : "text-[var(--text-primary)] hover:bg-[var(--accent-blue)] hover:text-white"
-            }`}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              {item.checked !== undefined && (
-                <span className="w-3.5 flex items-center justify-center shrink-0">
-                  {item.checked ? <CheckIcon size={11} /> : null}
-                </span>
-              )}
-              {item.icon && <span className="shrink-0 opacity-85">{item.icon}</span>}
-              <span className="truncate">{item.label}</span>
-            </span>
-
-            {item.shortcut && (
-              <span className="text-[11px] opacity-65 shrink-0">{item.shortcut}</span>
-            )}
-          </button>
-        );
-      })}
-    </div>
+    <>
+      <div className="fixed inset-0 z-[1400]" onClick={() => setMenu(null)} />
+      <div
+        style={{
+          left: Math.min(menu.x, window.innerWidth - 210),
+          top: Math.min(menu.y, window.innerHeight - 230),
+          boxShadow: "var(--shadow-popover)",
+        }}
+        className="fixed z-[1401] w-[196px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-1.5"
+      >
+        <button
+          type="button"
+          className={btnCls}
+          onClick={() => {
+            setMenu(null);
+            reloadTab(tab.id);
+          }}
+        >
+          <RotateCw className="w-3.5 h-3.5" />
+          <span>Reload Tab</span>
+        </button>
+        <button
+          type="button"
+          className={btnCls}
+          onClick={() => {
+            setMenu(null);
+            duplicateTab(tab.id);
+          }}
+        >
+          <Copy className="w-3.5 h-3.5" />
+          <span>Duplicate Tab</span>
+        </button>
+        <button
+          type="button"
+          className={btnCls}
+          onClick={() => {
+            setMenu(null);
+            togglePinTab(tab.id);
+          }}
+        >
+          <Pin className="w-3.5 h-3.5" />
+          <span>{tab.isPinned ? "Unpin Tab" : "Pin Tab"}</span>
+        </button>
+        <button
+          type="button"
+          className={btnCls}
+          onClick={() => {
+            setMenu(null);
+            toggleMuteTab(tab.id);
+          }}
+        >
+          <VolumeX className="w-3.5 h-3.5" />
+          <span>{tab.isMuted ? "Unmute Tab" : "Mute Tab"}</span>
+        </button>
+        <button
+          type="button"
+          className={btnCls}
+          onClick={() => {
+            setMenu(null);
+            sleepTab(tab.id);
+          }}
+        >
+          <Moon className="w-3.5 h-3.5" />
+          <span>Sleep Tab (Free RAM)</span>
+        </button>
+        <div className="my-1 border-t border-[var(--border-hairline)]" />
+        <button
+          type="button"
+          className={`${btnCls} text-[var(--danger)]`}
+          onClick={() => {
+            setMenu(null);
+            closeTab(tab.id);
+          }}
+        >
+          <X className="w-3.5 h-3.5" />
+          <span>Close Tab</span>
+        </button>
+      </div>
+    </>
   );
-}
+};

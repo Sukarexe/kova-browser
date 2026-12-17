@@ -1,10 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
-use crate::adblock_engine::AdblockEngine;
-use crate::database::Database;
+use crate::db::Database;
+use crate::kova_shield::KovaShield;
 use crate::models::{
     AgentBridgeStatus, ChromeLayout, DownloadItem, TabHistoryEntry, TabRecord, ViewportBounds,
 };
@@ -12,27 +13,35 @@ use crate::window_win32;
 
 pub struct AppState {
     pub db: Arc<Mutex<Database>>,
+    pub app_data_dir: PathBuf,
+    pub shield: Arc<RwLock<Arc<KovaShield>>>,
+    pub global_blocked: Arc<AtomicU64>,
+    pub tab_blocked: Arc<RwLock<HashMap<String, Arc<AtomicU64>>>>,
+    pub tab_blocked_domains: Arc<Mutex<HashMap<String, VecDeque<String>>>>,
     pub tabs: Arc<Mutex<HashMap<String, TabRecord>>>,
+    pub tab_webview_labels: Arc<Mutex<HashMap<String, String>>>,
+    pub webview_label_to_tab: Arc<Mutex<HashMap<String, String>>>,
+    pub prewarmed_label: Arc<Mutex<Option<String>>>,
+    pub webview_tokens: Arc<Mutex<HashMap<String, Vec<i64>>>>,
     pub last_requested_url: Arc<Mutex<HashMap<String, String>>>,
+    pub tab_history: Arc<Mutex<HashMap<String, (Vec<TabHistoryEntry>, usize)>>>,
+    pub tab_last_active: Arc<Mutex<HashMap<String, Instant>>>,
+    pub closed_tabs: Arc<Mutex<Vec<TabRecord>>>,
     pub active_tab_id: Arc<Mutex<Option<String>>>,
-    pub active_profile_id: Arc<Mutex<String>>,
+    pub active_workspace_id: Arc<Mutex<String>>,
+    pub overlay_ids: Arc<Mutex<HashSet<String>>>,
     pub viewport: Arc<Mutex<ViewportBounds>>,
     pub viewport_visible: Arc<Mutex<bool>>,
-    pub active_overlays: Arc<Mutex<HashSet<String>>>,
-    pub pending_launch_urls: Arc<Mutex<Vec<String>>>,
     pub chrome_layout: Arc<Mutex<ChromeLayout>>,
-    pub closed_tabs: Arc<Mutex<Vec<TabRecord>>>,
-    pub app_data_dir: PathBuf,
-    pub adblock: Arc<RwLock<AdblockEngine>>,
-    pub active_downloads: Arc<Mutex<HashMap<String, DownloadItem>>>,
-    pub tab_history: Arc<Mutex<HashMap<String, (Vec<TabHistoryEntry>, usize)>>>,
+    pub html_fullscreen: Arc<Mutex<bool>>,
+    pub split_view: Arc<Mutex<Option<(String, String, f64)>>>,
+    pub privacy_blur: Arc<Mutex<bool>>,
     pub performance_mode: Arc<Mutex<String>>,
-    pub tab_last_active: Arc<Mutex<HashMap<String, Instant>>>,
+    pub hibernation_minutes: Arc<Mutex<u64>>,
+    pub pending_launch_urls: Arc<Mutex<Vec<String>>>,
+    pub active_downloads: Arc<Mutex<HashMap<String, DownloadItem>>>,
     pub agent_bridge_token: Arc<Mutex<String>>,
     pub agent_bridge_status: Arc<Mutex<AgentBridgeStatus>>,
-    pub split_view: Arc<Mutex<Option<(String, String, f64)>>>,
-    pub privacy_blur_enabled: Arc<Mutex<bool>>,
-    pub html_fullscreen: Arc<Mutex<bool>>,
     pub pending_ai_confirmations: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
 }
 
@@ -41,43 +50,55 @@ impl AppState {
         let db_path = app_data_dir.join("kova.db");
         let db = Database::open(&db_path)?;
 
-        let default_profile_id = db
-            .get_profiles()?
-            .into_iter()
-            .find(|p| p.is_default)
-            .map(|p| p.id)
-            .unwrap_or_else(|| "default".to_string());
-
-        let adblock_enabled = db
-            .get_setting("adblockEnabled")?
+        let shield_enabled = db
+            .get_setting("shieldEnabled")?
             .map(|v| v != "false")
             .unwrap_or(true);
+        let whitelist = db.get_shield_whitelist()?;
+        let custom_rules = db.get_shield_custom_rules()?;
+        let shield_cache = app_data_dir.join("shield");
+        let shield = Arc::new(KovaShield::build(
+            &shield_cache,
+            shield_enabled,
+            whitelist,
+            custom_rules,
+        ));
 
-        let whitelisted: HashSet<String> = db
-            .get_setting("adblockWhitelistedDomains")?
-            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
+        let saved_global_blocked = db
+            .get_setting("totalBlocked")?
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
 
         let saved_perf = db.get_setting("performanceMode")?;
         let performance_mode = match saved_perf {
-            Some(mode) if !mode.is_empty() => mode,
+            Some(m) if !m.is_empty() => m,
             _ => {
                 let ram = window_win32::total_system_ram_mb();
-                let auto_mode = if ram <= 4096 {
+                let auto = if ram <= 4096 {
                     "ultra_low_ram".to_string()
                 } else {
                     "balanced".to_string()
                 };
-                let _ = db.set_setting("performanceMode", &auto_mode);
-                auto_mode
+                let _ = db.set_setting("performanceMode", &auto);
+                auto
             }
         };
 
-        let tab_layout = db
-            .get_setting("tabLayout")?
+        let hibernation_minutes = db
+            .get_setting("hibernationMinutes")?
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(10);
+
+        let layout_mode = db
+            .get_setting("layoutMode")?
             .unwrap_or_else(|| "separate".to_string());
+
+        let active_ws = db
+            .get_workspaces()?
+            .into_iter()
+            .find(|w| w.is_default)
+            .map(|w| w.id)
+            .unwrap_or_else(|| "main".to_string());
 
         let bridge_enabled = db
             .get_setting("agent_bridge_enabled")?
@@ -107,58 +128,63 @@ impl AppState {
             error: None,
         };
 
-        let adblock = AdblockEngine::new(app_data_dir.join("filters"), adblock_enabled, whitelisted);
-
         let mut initial_tabs = HashMap::new();
-        let mut initial_last_requested = HashMap::new();
+        let mut initial_last_req = HashMap::new();
         let mut last_active = HashMap::new();
+        let mut tab_counters = HashMap::new();
         let now = Instant::now();
-        for mut tab in db.get_tabs(&default_profile_id)? {
-            // Persisted external tabs start sleeping so startup takes 0 extra WebView2 RAM
-            if tab.url != "sequoia://start" {
-                tab.is_sleeping = true;
-            }
+        for tab in db.get_all_tabs()? {
             if tab.url.starts_with("http://") || tab.url.starts_with("https://") {
-                initial_last_requested.insert(tab.id.clone(), tab.url.clone());
+                initial_last_req.insert(tab.id.clone(), tab.url.clone());
             }
+            tab_counters.insert(tab.id.clone(), Arc::new(AtomicU64::new(0)));
             last_active.insert(tab.id.clone(), now);
             initial_tabs.insert(tab.id.clone(), tab);
         }
 
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
+            app_data_dir,
+            shield: Arc::new(RwLock::new(shield)),
+            global_blocked: Arc::new(AtomicU64::new(saved_global_blocked)),
+            tab_blocked: Arc::new(RwLock::new(tab_counters)),
+            tab_blocked_domains: Arc::new(Mutex::new(HashMap::new())),
             tabs: Arc::new(Mutex::new(initial_tabs)),
-            last_requested_url: Arc::new(Mutex::new(initial_last_requested)),
+            tab_webview_labels: Arc::new(Mutex::new(HashMap::new())),
+            webview_label_to_tab: Arc::new(Mutex::new(HashMap::new())),
+            prewarmed_label: Arc::new(Mutex::new(None)),
+            webview_tokens: Arc::new(Mutex::new(HashMap::new())),
+            last_requested_url: Arc::new(Mutex::new(initial_last_req)),
+            tab_history: Arc::new(Mutex::new(HashMap::new())),
+            tab_last_active: Arc::new(Mutex::new(last_active)),
+            closed_tabs: Arc::new(Mutex::new(Vec::new())),
             active_tab_id: Arc::new(Mutex::new(None)),
-            active_profile_id: Arc::new(Mutex::new(default_profile_id)),
+            active_workspace_id: Arc::new(Mutex::new(active_ws)),
+            overlay_ids: Arc::new(Mutex::new(HashSet::new())),
             viewport: Arc::new(Mutex::new(ViewportBounds::default())),
             viewport_visible: Arc::new(Mutex::new(true)),
-            active_overlays: Arc::new(Mutex::new(HashSet::new())),
-            pending_launch_urls: Arc::new(Mutex::new(Vec::new())),
             chrome_layout: Arc::new(Mutex::new(ChromeLayout {
-                tab_layout,
-                sidebar_open: false,
-                find_bar_open: false,
+                layout_mode,
+                sidebar_collapsed: false,
                 ai_panel_open: false,
+                find_bar_open: false,
+                split_view_open: false,
             })),
-            closed_tabs: Arc::new(Mutex::new(Vec::new())),
-            app_data_dir,
-            adblock: Arc::new(RwLock::new(adblock)),
-            active_downloads: Arc::new(Mutex::new(HashMap::new())),
-            tab_history: Arc::new(Mutex::new(HashMap::new())),
+            html_fullscreen: Arc::new(Mutex::new(false)),
+            split_view: Arc::new(Mutex::new(None)),
+            privacy_blur: Arc::new(Mutex::new(false)),
             performance_mode: Arc::new(Mutex::new(performance_mode)),
-            tab_last_active: Arc::new(Mutex::new(last_active)),
+            hibernation_minutes: Arc::new(Mutex::new(hibernation_minutes)),
+            pending_launch_urls: Arc::new(Mutex::new(Vec::new())),
+            active_downloads: Arc::new(Mutex::new(HashMap::new())),
             agent_bridge_token: Arc::new(Mutex::new(String::new())),
             agent_bridge_status: Arc::new(Mutex::new(initial_bridge_status)),
-            split_view: Arc::new(Mutex::new(None)),
-            privacy_blur_enabled: Arc::new(Mutex::new(false)),
-            html_fullscreen: Arc::new(Mutex::new(false)),
             pending_ai_confirmations: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
     pub fn is_overlay_active(&self) -> bool {
-        self.active_overlays
+        self.overlay_ids
             .lock()
             .map(|g| !g.is_empty())
             .unwrap_or(false)
@@ -169,14 +195,80 @@ impl AppState {
             return 0.0;
         }
         let layout = self.chrome_layout.lock().ok();
-        let (tab_layout, find_open) = match layout {
-            Some(ref l) => (l.tab_layout.as_str(), l.find_bar_open),
-            None => ("separate", false),
+        let (mode, find_open, split_open) = match layout {
+            Some(ref l) => (l.layout_mode.as_str(), l.find_bar_open, l.split_view_open),
+            None => ("separate", false, false),
         };
-        let split_open = self.split_view.lock().map(|g| g.is_some()).unwrap_or(false);
-        let base = if tab_layout == "compact" { 52.0 } else { 84.0 };
+        let base = match mode {
+            "compact" | "vertical" => 38.0,
+            _ => 72.0,
+        };
         let find_h = if find_open { 36.0 } else { 0.0 };
-        let split_h = if split_open { 26.0 } else { 0.0 };
+        let split_h = if split_open { 28.0 } else { 0.0 };
         base + find_h + split_h
+    }
+
+    pub fn tab_counter(&self, tab_id: &str) -> Arc<AtomicU64> {
+        if let Ok(map) = self.tab_blocked.read() {
+            if let Some(c) = map.get(tab_id) {
+                return c.clone();
+            }
+        }
+        if let Ok(mut map) = self.tab_blocked.write() {
+            return map
+                .entry(tab_id.to_string())
+                .or_insert_with(|| Arc::new(AtomicU64::new(0)))
+                .clone();
+        }
+        Arc::new(AtomicU64::new(0))
+    }
+
+    pub fn record_blocked_hit(&self, tab_id: &str, domain: &str) {
+        self.global_blocked.fetch_add(1, Ordering::Relaxed);
+        self.tab_counter(tab_id).fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut map) = self.tab_blocked_domains.lock() {
+            let ring = map
+                .entry(tab_id.to_string())
+                .or_insert_with(|| VecDeque::with_capacity(50));
+            if let Some(pos) = ring.iter().position(|d| d == domain) {
+                ring.remove(pos);
+            }
+            if ring.len() >= 50 {
+                ring.pop_back();
+            }
+            ring.push_front(domain.to_string());
+        }
+    }
+
+    pub fn get_tab_recent_domains(&self, tab_id: &str) -> Vec<String> {
+        self.tab_blocked_domains
+            .lock()
+            .ok()
+            .and_then(|map| map.get(tab_id).map(|ring| ring.iter().cloned().collect()))
+            .unwrap_or_default()
+    }
+
+    pub fn rebuild_shield(&self) -> Result<usize, String> {
+        let (enabled, whitelist, custom_rules) = {
+            let db = self.db.lock().map_err(|e| e.to_string())?;
+            let en = db
+                .get_setting("shieldEnabled")?
+                .map(|v| v != "false")
+                .unwrap_or(true);
+            let wl = db.get_shield_whitelist()?;
+            let custom = db.get_shield_custom_rules()?;
+            (en, wl, custom)
+        };
+        let next = Arc::new(KovaShield::build(
+            &self.app_data_dir.join("shield"),
+            enabled,
+            whitelist,
+            custom_rules,
+        ));
+        let count = next.rule_count();
+        if let Ok(mut guard) = self.shield.write() {
+            *guard = next;
+        }
+        Ok(count)
     }
 }

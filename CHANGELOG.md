@@ -1,15 +1,16 @@
-## v1.0.1 — Bug Fixes & Stability
+# Changelog
 
-### AdBlocker Repair
-- **Fixed empty / race-prone WebView2 interception (`webview_manager.rs`)**: Child tab WebViews now navigate to `about:blank` until all COM event hooks (`AddWebResourceRequestedFilter`, `WebResourceRequested`, `AddScriptToExecuteOnDocumentCreated`, `WebMessageReceived`) are attached, eliminating missed ad requests during initial page load.
-- **Fixed first-party & filter-rule gaps (`adblock_engine.rs`)**: Expanded built-in offline core rules (~115 domain/path/cosmetic rules) with rule-count logging, added background EasyList/EasyPrivacy auto-download when no cached `.txt` filter lists exist (`lib.rs`), removed the blind `is_first_party` bypass for explicit YouTube/Google ad endpoints (`/api/stats/ads`, `/pagead/`, `/ptracking`, `/get_midroll_info`, `googlevideo.com` ad playback queries), and allowed blocking across all subresource contexts while preserving main document navigations.
-- **Fixed YouTube video & cosmetic blocking (`webview_manager.rs`, `commands.rs`)**: Added universal cosmetic CSS injection for all websites plus active YouTube player ad mute/fast-skip/skip-button handling, live `blockedCount` updates (`emit_tab_updated`), immediate cosmetic sync when toggling global or per-site protection, and a visible per-page blocked badge on the toolbar Shield (`ToolbarActions.tsx`, `PrivacyPopover.tsx`).
+## v2.0.0 — Clean-Slate Rebuild: Kova Shield, Rocket Engine & Flagship UI
 
-### WebView2 Navigation, Fullscreen & Tab Stability
-- **Fixed HTML5 video fullscreen (`webview_manager.rs`, `state.rs`, `App.tsx`)**: Wired `ContainsFullScreenElementChanged` to sync window fullscreen state, hide browser chrome during playback, and restore layout bounds cleanly on exit.
-- **Fixed SPA URL, title & history sync (`webview_manager.rs`)**: Wired `SourceChanged`, `HistoryChanged`, and `DocumentTitleChanged` natively and switched Back/Forward navigation to `ICoreWebView2::GoBack` / `GoForward`.
-- **Fixed resize, profile switch & tab closing edge cases (`webview_manager.rs`, `commands.rs`, `ai_agent.rs`, `useBrowserStore.ts`, `App.tsx`)**: Included `aiPanelOpen` and Split View bar height in resize/min-chrome calculations, activated sleeping fallback tabs when closing tabs or opening Split View, synced profile switch webview spawning, cleared `split-drag` overlay guard on window blur, matched Split View ratio clamping `[0.25, 0.75]`, resolved Windows System Dark Mode on startup (`lib.rs`), and removed a URL parse `.unwrap()` in `brave_migrator.rs`.
+### Architecture & Reliability
+- Rebuilt `src/` and `src-tauri/src/` cleanly with strict Win32/WebView2 safety: reference-counted `overlay_ids` airspace guard, DPI-safe `LogicalPosition`/`LogicalSize` bounds clamping, zero `SetWindowSubclass` mouse-swallowing hacks, single-instance CLI URL routing, SQLite WAL with idempotent legacy schema column migrations, and Solid opaque Obsidian (`#0b0c0f`) / Porcelain (`#f2f3f6`) default with zero drag lag.
+- Fixed false `chromewebdata (network error 0)` error pages by ignoring `WebErrorStatus::UNKNOWN (0)`, `OPERATION_CANCELED (14)`, and `COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT` in interception hooks.
 
-### UI Contrast, Versioning & Release Pipeline
-- **Fixed undefined CSS custom properties & select contrast (`sequoia-tokens.css`, `KovaAiSettings.tsx`, `KovaAiPanel.tsx`, `AiConfirmationModal.tsx`, `CommandPalette.tsx`)**: Replaced undefined `--bg-start-tile`, `--bg-field`, and `--text-tertiary` tokens and added explicit `color-scheme: light` / `color-scheme: dark`.
-- **Fixed version mismatch & release publishing (`package.json`, `Cargo.toml`, `tauri.conf.json`, `agent_bridge.rs`, `downloads.rs`, `adblock_engine.rs`, `release.yml`)**: Synchronized app version to `1.0.1`, enabled both `msi` and `nsis` Windows installers, and updated the GitHub Actions release workflow to publish automatically from `CHANGELOG.md`.
+### Kova Shield (Built-from-Scratch Pure-Rust AdBlocker)
+- Replaced external adblock crate with custom Reverse-Domain Trie (`kova_shield.rs` + `shield_rules.rs`) shipping **993 built-in rules** (~996 ns/check lookup across 10,000 checks) plus optional community filter list syncing.
+- Hooked child WebView2 `WebResourceRequested` (`204 No Content`) with batched 500 ms stats emission, per-tab blocked domain ring buffer, zero-JS-CPU cosmetic CSS hiding, and YouTube root ad-stripper (`adPlacements` / `playerAds` / `adSlots`).
+
+### Performance, Flagship UI & Power Suite
+- Added 0 ms pre-warmed WebView2 tab pool, Chromium hardware/QUIC startup flags, **Ultra-Low RAM (2 GB)** / **Balanced** / **Max Speed** profiles, True Tab Hibernation + 1-click **Purge RAM Now**.
+- Bundled local **Plus Jakarta Sans**, **IBM Plex Sans Arabic**, and **JetBrains Mono** fonts alongside a brand-new geometric Kova icon across `compact` (38 px), `separate` (72 px), and `vertical` (240 px Arc-style sidebar) modes.
+- Delivered Workspaces, Split-Screen Dual View (`Ctrl+Shift+S`), Spotlight Command Palette (`Ctrl+K`), Kova AI ("Jarvis" voice + docked panel + YouTube Co-Pilot + deterministic Rust Safety Shield), Quick Notes, PNG Screenshot capture, Privacy Blur (`Ctrl+Shift+B`), Brave Migrator, Unpacked Extensions/Userscripts, HKCU Default Browser setup, and Localhost CDP/MCP Agent Bridges.

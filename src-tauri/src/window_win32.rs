@@ -16,6 +16,7 @@ use windows::{
             },
             LibraryLoader::{GetModuleHandleW, GetProcAddress},
             ProcessStatus::{EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD},
             SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX, OSVERSIONINFOW},
             Threading::{
                 GetCurrentProcess, GetCurrentProcessId, OpenProcess, SetProcessWorkingSetSize,
@@ -59,7 +60,6 @@ unsafe fn set_win10_accent(hwnd: HWND, accent_state: i32, abgr_color: u32) {
     let Some(proc_addr) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else {
         return;
     };
-
     type FnSetWca = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
     let func: FnSetWca = std::mem::transmute(proc_addr);
 
@@ -70,11 +70,32 @@ unsafe fn set_win10_accent(hwnd: HWND, accent_state: i32, abgr_color: u32) {
         animation_id: 0,
     };
     let mut data = WindowCompositionAttribData {
-        attrib: 19, // WCA_ACCENT_POLICY
+        attrib: 19,
         pv_data: &mut policy as *mut _ as *mut core::ffi::c_void,
         cb_data: std::mem::size_of::<AccentPolicy>(),
     };
     let _ = func(hwnd, &mut data);
+}
+
+pub fn system_prefers_dark_mode() -> bool {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        let mut val: u32 = 0;
+        let mut size: u32 = std::mem::size_of::<u32>() as u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut val as *mut _ as *mut core::ffi::c_void),
+            Some(&mut size),
+        );
+        if status.is_ok() {
+            return val == 0;
+        }
+    }
+    true
 }
 
 pub fn windows_build_number() -> u32 {
@@ -124,8 +145,9 @@ pub fn start_window_drag_win32(window: &Window) -> Result<(), String> {
     }
 }
 
+/// Applies Solid (100% Opaque — default) or optional Subtle Glass backdrop without Win10 drag lag.
 #[allow(unused_variables)]
-pub fn apply_sequoia_window_effects(window: &Window, is_dark: bool, mode: &str) {
+pub fn apply_window_surface(window: &Window, is_dark: bool, surface_mode: &str) {
     #[cfg(target_os = "windows")]
     {
         let build = windows_build_number();
@@ -135,7 +157,6 @@ pub fn apply_sequoia_window_effects(window: &Window, is_dark: bool, mode: &str) 
         let hwnd = HWND(hwnd_raw.0);
 
         unsafe {
-            // Sync dark mode DWM attribute for shadow & border tint
             let dark_val: u32 = if is_dark { 1 } else { 0 };
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -143,9 +164,7 @@ pub fn apply_sequoia_window_effects(window: &Window, is_dark: bool, mode: &str) 
                 &dark_val as *const _ as *const _,
                 std::mem::size_of::<u32>() as u32,
             );
-
             if build >= 22000 {
-                // Windows 11 rounded corners
                 let corner_pref = DWMWCP_ROUND.0 as u32;
                 let _ = DwmSetWindowAttribute(
                     hwnd,
@@ -160,8 +179,8 @@ pub fn apply_sequoia_window_effects(window: &Window, is_dark: bool, mode: &str) 
         let _ = window_vibrancy::clear_acrylic(window);
         let _ = window_vibrancy::clear_mica(window);
 
-        if mode == "solid" {
-            // 100% Opaque Solid Chrome: strip all DWM blur/acrylic/mica and paint solid window background
+        if surface_mode != "glass" {
+            // Solid 100% Opaque Obsidian (#0b0c0f) or Porcelain (#f2f3f6)
             unsafe {
                 if build >= 22621 {
                     let backdrop_none: u32 = 1; // DWMSBT_NONE
@@ -175,40 +194,29 @@ pub fn apply_sequoia_window_effects(window: &Window, is_dark: bool, mode: &str) 
                 set_win10_accent(hwnd, ACCENT_DISABLED, 0);
             }
             let bg = if is_dark {
-                Color(30, 30, 30, 255)
+                Color(11, 12, 15, 255)
             } else {
-                Color(245, 245, 247, 255)
+                Color(242, 243, 246, 255)
             };
             let _ = window.set_background_color(Some(bg));
             return;
         }
 
+        // Subtle zero-lag glass mode (Mica on Win11, BlurBehind on Win10 — never laggy Acrylic)
         let _ = window.set_background_color(Some(Color(0, 0, 0, 0)));
-
         if build >= 22621 {
-            // Windows 11 22H2+ native SystemBackdrop (0 lag)
-            if mode == "strong_acrylic" {
-                let tint = if is_dark {
-                    Some((28, 28, 30, 195))
-                } else {
-                    Some((242, 242, 247, 180))
-                };
-                let _ = window_vibrancy::apply_acrylic(window, tint);
-            } else {
-                unsafe {
-                    let backdrop_type: u32 = if mode == "tabbed" { 4 } else { 2 }; // Mica / Tabbed Mica
-                    let _ = DwmSetWindowAttribute(
-                        hwnd,
-                        DWMWA_SYSTEMBACKDROP_TYPE,
-                        &backdrop_type as *const _ as *const _,
-                        std::mem::size_of::<u32>() as u32,
-                    );
-                }
+            unsafe {
+                let mica: u32 = 2;
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    &mica as *const _ as *const _,
+                    std::mem::size_of::<u32>() as u32,
+                );
             }
         } else if build >= 22000 {
             let _ = window_vibrancy::apply_mica(window, Some(is_dark));
         } else {
-            // Windows 10 (< 22000): NEVER use laggy ACCENT_ENABLE_ACRYLICBLURBEHIND
             unsafe {
                 set_win10_accent(hwnd, ACCENT_ENABLE_BLURBEHIND, 0);
             }
@@ -230,7 +238,7 @@ pub fn total_system_ram_mb() -> u64 {
     8192
 }
 
-pub fn get_sequoia_ram_mb() -> f64 {
+pub fn get_kova_ram_mb() -> f64 {
     #[cfg(target_os = "windows")]
     unsafe {
         let root_pid = GetCurrentProcessId();
@@ -254,7 +262,6 @@ pub fn get_sequoia_ram_mb() -> f64 {
         }
         let _ = windows::Win32::Foundation::CloseHandle(snapshot);
 
-        // BFS from current PID to include all WebView2 child renderer/GPU/network processes
         let mut pids = vec![root_pid];
         let mut idx = 0;
         while idx < pids.len() {

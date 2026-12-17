@@ -39,10 +39,7 @@ mod win_impl {
                 None,
             );
             if err != ERROR_SUCCESS {
-                return Err(format!(
-                    "Failed to open/create HKCU\\{subkey}: Win32 error {}",
-                    err.0
-                ));
+                return Err(format!("Failed opening HKCU\\{subkey}: Win32 {}", err.0));
             }
             let bytes = encode_wide_nul(data);
             let val_res = match value_name {
@@ -54,10 +51,7 @@ mod win_impl {
             };
             let _ = RegCloseKey(hkey);
             if val_res != ERROR_SUCCESS {
-                return Err(format!(
-                    "Failed to set HKCU\\{subkey} value: Win32 error {}",
-                    val_res.0
-                ));
+                return Err(format!("Failed writing HKCU\\{subkey}: Win32 {}", val_res.0));
             }
         }
         Ok(())
@@ -216,9 +210,9 @@ pub fn check_is_default_browser() -> DefaultBrowserStatus {
     let is_default = false;
 
     let message = if is_default {
-        "Kova is currently your default Windows HTTP/HTTPS browser.".to_string()
+        "Kova is currently set as your default Windows browser.".to_string()
     } else if is_debug_build {
-        "Registered for Windows Default Apps; debug builds point to target\\debug\\kova-browser.exe."
+        "Registered HKCU handlers; debug build points to target\\debug\\kova-browser.exe."
             .to_string()
     } else {
         "Kova is not yet set as your default Windows browser.".to_string()
@@ -244,7 +238,7 @@ pub fn set_as_default_browser() -> Result<DefaultBrowserStatus, String> {
     let mut status = check_is_default_browser();
     if !status.is_default {
         status.message =
-            "HKCU browser handlers registered and Windows Default Apps opened — select Kova under Web browser, then click Recheck Status."
+            "HKCU handlers registered and Windows Default Apps opened — choose Kova under Web browser, then click Recheck Status."
                 .to_string();
     }
     Ok(status)

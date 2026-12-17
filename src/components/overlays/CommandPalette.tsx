@@ -1,354 +1,302 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useOverlayGuard } from "../../hooks/useOverlayGuard";
-import { useBrowserStore } from "../../store/useBrowserStore";
-import { useSettingsStore } from "../../store/useSettingsStore";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  BookmarkIcon,
-  CommandIcon,
-  EyeSlashIcon,
-  GearIcon,
-  GlobeIcon,
-  SparklesIcon,
-  SplitViewIcon,
-} from "../icons/SFSymbols";
+  BookOpen,
+  Camera,
+  Columns2,
+  EyeOff,
+  Globe,
+  Import,
+  Layers,
+  Layout,
+  Moon,
+  Plus,
+  Search,
+  Settings,
+  Sparkles,
+  Sun,
+  Zap,
+} from "lucide-react";
+import { useKovaStore } from "../../store/useKovaStore";
+import { useOverlayGuard } from "../../hooks/useOverlayGuard";
 
 interface PaletteItem {
   id: string;
-  title: string;
-  subtitle: string;
-  kind: "command" | "tab" | "bookmark" | "history" | "ai";
+  label: string;
+  category: string;
+  shortcut?: string;
+  icon: React.ReactNode;
   run: () => void;
 }
 
-export function CommandPalette() {
-  const open = useBrowserStore((s) => s.commandPaletteOpen);
-  const setOpen = useBrowserStore((s) => s.setCommandPaletteOpen);
-  const tabs = useBrowserStore((s) => s.tabs);
-  const activeTabId = useBrowserStore((s) => s.activeTabId);
-  const bookmarks = useBrowserStore((s) => s.bookmarks);
-  const history = useBrowserStore((s) => s.history);
-  const activateTab = useBrowserStore((s) => s.activateTab);
-  const createTab = useBrowserStore((s) => s.createTab);
-  const navigateTab = useBrowserStore((s) => s.navigateTab);
-  const openSplitView = useBrowserStore((s) => s.openSplitView);
-  const closeSplitView = useBrowserStore((s) => s.closeSplitView);
-  const splitView = useBrowserStore((s) => s.splitView);
-  const togglePrivacyBlur = useBrowserStore((s) => s.togglePrivacyBlur);
-  const privacyBlur = useBrowserStore((s) => s.privacyBlur);
-  const purgeRamNow = useBrowserStore((s) => s.purgeRamNow);
-  const organizeTabsWithAi = useBrowserStore((s) => s.organizeTabsWithAi);
-  const openSettings = useBrowserStore((s) => s.openSettings);
-  const triggerSelectionAiAction = useBrowserStore(
-    (s) => s.triggerSelectionAiAction
-  );
+export const CommandPalette: React.FC = () => {
+  const open = useKovaStore((s) => s.commandPaletteOpen);
+  const setOpen = useKovaStore((s) => s.setCommandPaletteOpen);
+  const tabs = useKovaStore((s) => s.tabs);
+  const workspaces = useKovaStore((s) => s.workspaces);
+  const bookmarks = useKovaStore((s) => s.bookmarks);
+  const theme = useKovaStore((s) => s.theme);
 
-  const vibrancyMode = useSettingsStore((s) => s.vibrancyMode);
-  const updateSetting = useSettingsStore((s) => s.updateSetting);
-
-  useOverlayGuard("command-palette", open);
+  const activateTab = useKovaStore((s) => s.activateTab);
+  const switchWorkspace = useKovaStore((s) => s.switchWorkspace);
+  const createTab = useKovaStore((s) => s.createTab);
+  const setTheme = useKovaStore((s) => s.setTheme);
+  const setLayoutMode = useKovaStore((s) => s.setLayoutMode);
+  const toggleSplitView = useKovaStore((s) => s.toggleSplitView);
+  const toggleReaderMode = useKovaStore((s) => s.toggleReaderMode);
+  const togglePrivacyBlur = useKovaStore((s) => s.togglePrivacyBlur);
+  const captureScreenshot = useKovaStore((s) => s.captureScreenshot);
+  const purgeRamNow = useKovaStore((s) => s.purgeRamNow);
+  const organizeTabsWithAi = useKovaStore((s) => s.organizeTabsWithAi);
+  const setMigratorOpen = useKovaStore((s) => s.setMigratorOpen);
+  const openSettings = useKovaStore((s) => s.openSettings);
+  const setAiPanelOpen = useKovaStore((s) => s.setAiPanelOpen);
+  const sendAiTextTurn = useKovaStore((s) => s.sendAiTextTurn);
 
   const [query, setQuery] = useState("");
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [selected, setSelected] = useState(0);
+
+  useOverlayGuard("command-palette", open);
 
   useEffect(() => {
     if (open) {
       setQuery("");
-      setSelectedIdx(0);
-      setTimeout(() => inputRef.current?.focus(), 20);
+      setSelected(0);
     }
   }, [open]);
 
   const items = useMemo<PaletteItem[]>(() => {
-    const q = query.trim().toLowerCase();
-    const list: PaletteItem[] = [];
+    const closeAnd = (fn: () => void) => () => {
+      setOpen(false);
+      fn();
+    };
 
-    if (query.trim().length > 0) {
-      list.push({
-        id: "ask-kova-ai",
-        title: `Ask Kova AI: "${query.trim()}"`,
-        subtitle: "Send prompt to Jarvis AI assistant",
-        kind: "ai",
-        run: () => {
-          triggerSelectionAiAction({
-            tabId: activeTabId || "",
-            action: "explain",
-            text: query.trim(),
-          });
-          setOpen(false);
-        },
-      });
-    }
-
-    // Built-in quick actions
-    const partnerTab = tabs.find(
-      (t) => t.id !== activeTabId && t.url !== "sequoia://start"
-    );
-
-    const commands: PaletteItem[] = [
+    const actions: PaletteItem[] = [
       {
-        id: "cmd-surface",
-        title:
-          vibrancyMode === "solid"
-            ? "Switch Chrome Surface to Translucent Glass"
-            : "Switch Chrome Surface to Solid (No Glass)",
-        subtitle: "Appearance mode toggle",
-        kind: "command",
-        run: () => {
-          updateSetting(
-            "vibrancyMode",
-            vibrancyMode === "solid" ? "auto" : "solid"
-          );
-          setOpen(false);
-        },
+        id: "act-new-tab",
+        label: "New Tab",
+        category: "Action",
+        shortcut: "Ctrl+T",
+        icon: <Plus className="w-4 h-4" />,
+        run: closeAnd(() => createTab("kova://start")),
       },
       {
-        id: "cmd-privacy-blur",
-        title: privacyBlur
-          ? "Disable Streamer Privacy Blur"
-          : "Enable Streamer Privacy Blur (Ctrl+Shift+B)",
-        subtitle: "Blur sensitive page inputs, emails & tab titles",
-        kind: "command",
-        run: () => {
-          togglePrivacyBlur();
-          setOpen(false);
-        },
+        id: "act-split",
+        label: "Toggle Split-Screen Dual View",
+        category: "Action",
+        shortcut: "Ctrl+Shift+S",
+        icon: <Columns2 className="w-4 h-4 text-[var(--accent)]" />,
+        run: closeAnd(() => toggleSplitView()),
       },
       {
-        id: "cmd-split",
-        title: splitView
-          ? "Exit Split-Screen Dual Tab View"
-          : partnerTab
-            ? `Split View Active Tab with "${partnerTab.title || partnerTab.url}"`
-            : "Open Split View (requires 2 web tabs)",
-        subtitle: "Ctrl+Shift+S",
-        kind: "command",
-        run: () => {
-          if (splitView) closeSplitView();
-          else if (activeTabId && partnerTab) openSplitView(activeTabId, partnerTab.id);
-          setOpen(false);
-        },
+        id: "act-theme",
+        label: `Switch Theme to ${theme === "dark" ? "Light (Porcelain)" : "Dark (Obsidian)"}`,
+        category: "Appearance",
+        icon: theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />,
+        run: closeAnd(() => setTheme(theme === "dark" ? "light" : "dark")),
       },
       {
-        id: "cmd-organize",
-        title: "AI Organize Open Tabs into Color Groups",
-        subtitle: "Ask Gemini to categorize all open tabs",
-        kind: "ai",
-        run: () => {
-          organizeTabsWithAi().catch(() => {});
-          setOpen(false);
-        },
+        id: "act-layout-compact",
+        label: "Layout: Compact Top Bar (38px)",
+        category: "Appearance",
+        icon: <Layout className="w-4 h-4" />,
+        run: closeAnd(() => setLayoutMode("compact")),
       },
       {
-        id: "cmd-purge-ram",
-        title: "Purge Inactive Tabs RAM Now",
-        subtitle: "Sleep background tabs immediately",
-        kind: "command",
-        run: () => {
-          purgeRamNow();
-          setOpen(false);
-        },
+        id: "act-layout-separate",
+        label: "Layout: Classic Separate Bar (72px)",
+        category: "Appearance",
+        icon: <Layout className="w-4 h-4" />,
+        run: closeAnd(() => setLayoutMode("separate")),
       },
       {
-        id: "cmd-ai-settings",
-        title: "Open Kova AI (Jarvis) Settings",
-        subtitle: "Gemini API key, model, wake word & voice speed",
-        kind: "command",
-        run: () => {
-          setOpen(false);
-          openSettings("ai");
-        },
+        id: "act-layout-vertical",
+        label: "Layout: Vertical Arc-Style Sidebar",
+        category: "Appearance",
+        icon: <Layout className="w-4 h-4" />,
+        run: closeAnd(() => setLayoutMode("vertical")),
       },
       {
-        id: "cmd-bridge-settings",
-        title: "Open Agent Bridges (Codex / Antigravity MCP & CDP)",
-        subtitle: "Inspect localhost ports & auto-link external coding agents",
-        kind: "command",
-        run: () => {
-          setOpen(false);
-          openSettings("bridges");
-        },
+        id: "act-reader",
+        label: "Toggle Reader Mode",
+        category: "Action",
+        shortcut: "Ctrl+Shift+R",
+        icon: <BookOpen className="w-4 h-4" />,
+        run: closeAnd(() => toggleReaderMode()),
+      },
+      {
+        id: "act-privacy",
+        label: "Toggle Privacy Blur",
+        category: "Privacy",
+        shortcut: "Ctrl+Shift+B",
+        icon: <EyeOff className="w-4 h-4" />,
+        run: closeAnd(() => togglePrivacyBlur()),
+      },
+      {
+        id: "act-screenshot",
+        label: "Capture Visible Page Screenshot",
+        category: "Action",
+        icon: <Camera className="w-4 h-4" />,
+        run: closeAnd(() => captureScreenshot()),
+      },
+      {
+        id: "act-purge",
+        label: "Sleep Idle Tabs & Purge RAM Now",
+        category: "Performance",
+        icon: <Zap className="w-4 h-4 text-[var(--shield-green)]" />,
+        run: closeAnd(() => purgeRamNow()),
+      },
+      {
+        id: "act-organize",
+        label: "Organize Tabs into Groups Smartly",
+        category: "Workspace",
+        icon: <Layers className="w-4 h-4 text-[var(--accent)]" />,
+        run: closeAnd(() => organizeTabsWithAi()),
+      },
+      {
+        id: "act-migrator",
+        label: "Open Brave Migrator Wizard",
+        category: "Import",
+        icon: <Import className="w-4 h-4 text-[#f97316]" />,
+        run: closeAnd(() => setMigratorOpen(true)),
+      },
+      {
+        id: "act-settings",
+        label: "Open Kova Settings",
+        category: "Settings",
+        shortcut: "Ctrl+,",
+        icon: <Settings className="w-4 h-4" />,
+        run: closeAnd(() => openSettings("general")),
       },
     ];
 
-    list.push(...commands);
+    const tabItems: PaletteItem[] = tabs.map((t) => ({
+      id: `tab-${t.id}`,
+      label: t.title || t.url,
+      category: "Open Tab",
+      icon: <Globe className="w-4 h-4 text-[var(--accent)]" />,
+      run: closeAnd(() => activateTab(t.id)),
+    }));
 
-    for (const tab of tabs) {
+    const wsItems: PaletteItem[] = workspaces.map((w) => ({
+      id: `ws-${w.id}`,
+      label: `Switch to Workspace: ${w.name}`,
+      category: "Workspace",
+      icon: <Layers className="w-4 h-4" />,
+      run: closeAnd(() => switchWorkspace(w.id)),
+    }));
+
+    const bmItems: PaletteItem[] = bookmarks
+      .filter((b) => !b.isFolder && Boolean(b.url))
+      .slice(0, 12)
+      .map((b) => ({
+        id: `bm-${b.id}`,
+        label: b.title || b.url || "Bookmark",
+        category: "Bookmark",
+        icon: <Globe className="w-4 h-4 text-[var(--text-secondary)]" />,
+        run: closeAnd(() => createTab(b.url ?? "kova://start")),
+      }));
+
+    return [...tabItems, ...actions, ...wsItems, ...bmItems];
+  }, [tabs, workspaces, bookmarks, theme]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? items.filter(
+          (i) =>
+            i.label.toLowerCase().includes(q) || i.category.toLowerCase().includes(q)
+        )
+      : items.slice(0, 14);
+
+    if (q) {
       list.push({
-        id: `tab-${tab.id}`,
-        title: tab.title || tab.url,
-        subtitle: `Open Tab · ${tab.url}`,
-        kind: "tab",
+        id: "ask-jarvis",
+        label: `Ask Jarvis AI: "${query.trim()}"`,
+        category: "Kova AI",
+        icon: <Sparkles className="w-4 h-4 text-[var(--accent)]" />,
         run: () => {
-          activateTab(tab.id);
           setOpen(false);
+          setAiPanelOpen(true);
+          sendAiTextTurn(query.trim());
         },
       });
     }
-
-    for (const bm of bookmarks.filter((b) => !b.isFolder && b.url).slice(0, 25)) {
-      list.push({
-        id: `bm-${bm.id}`,
-        title: bm.title,
-        subtitle: `Bookmark · ${bm.url}`,
-        kind: "bookmark",
-        run: () => {
-          if (bm.url) {
-            if (activeTabId) navigateTab(activeTabId, bm.url);
-            else createTab(bm.url);
-          }
-          setOpen(false);
-        },
-      });
-    }
-
-    for (const h of history.slice(0, 25)) {
-      list.push({
-        id: `hist-${h.id}`,
-        title: h.title || h.url,
-        subtitle: `History · ${h.url}`,
-        kind: "history",
-        run: () => {
-          if (activeTabId) navigateTab(activeTabId, h.url);
-          else createTab(h.url);
-          setOpen(false);
-        },
-      });
-    }
-
-    if (!q) return list.slice(0, 14);
-    return list
-      .filter(
-        (item) =>
-          item.id === "ask-kova-ai" ||
-          item.title.toLowerCase().includes(q) ||
-          item.subtitle.toLowerCase().includes(q)
-      )
-      .slice(0, 16);
-  }, [
-    query,
-    tabs,
-    activeTabId,
-    bookmarks,
-    history,
-    vibrancyMode,
-    privacyBlur,
-    splitView,
-    activateTab,
-    createTab,
-    navigateTab,
-    openSplitView,
-    closeSplitView,
-    togglePrivacyBlur,
-    purgeRamNow,
-    organizeTabsWithAi,
-    openSettings,
-    triggerSelectionAiAction,
-    updateSetting,
-    setOpen,
-  ]);
-
-  useEffect(() => {
-    setSelectedIdx(0);
-  }, [query]);
+    return list;
+  }, [items, query]);
 
   if (!open) return null;
 
-  const iconFor = (item: PaletteItem) => {
-    if (item.kind === "ai") return <SparklesIcon size={14} className="text-[var(--accent-blue)]" />;
-    if (item.id === "cmd-privacy-blur") return <EyeSlashIcon size={14} />;
-    if (item.id === "cmd-split") return <SplitViewIcon size={14} />;
-    if (item.kind === "bookmark") return <BookmarkIcon size={14} />;
-    if (item.kind === "tab" || item.kind === "history") return <GlobeIcon size={14} />;
-    if (item.id.includes("settings")) return <GearIcon size={14} />;
-    return <CommandIcon size={14} />;
-  };
-
   return (
     <div
-      className="sequoia-fade-enter fixed inset-0 z-[10000] flex items-start justify-center pt-[12vh] bg-black/30 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[1500] bg-black/55 flex items-start justify-center pt-[12vh] px-4"
       onClick={() => setOpen(false)}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-[580px] max-w-[92vw] rounded-[14px] overflow-hidden border"
-        style={{
-          backgroundColor: "var(--bg-popover)",
-          borderColor: "var(--border-subtle)",
-          boxShadow: "var(--shadow-popover)",
-        }}
+        style={{ boxShadow: "var(--shadow-popover)" }}
+        className="w-full max-w-[580px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] overflow-hidden"
       >
-        <div
-          className="flex items-center gap-2.5 px-3.5 py-3 border-b"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <CommandIcon size={16} className="text-[var(--accent-blue)] shrink-0" />
+        <div className="h-12 px-4 flex items-center gap-3 border-b border-[var(--border-hairline)]">
+          <Search className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
           <input
-            ref={inputRef}
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelected(0);
+            }}
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setOpen(false);
+              } else if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSelectedIdx((i) => Math.min(items.length - 1, i + 1));
+                setSelected((s) => Math.min(filtered.length - 1, s + 1));
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSelectedIdx((i) => Math.max(0, i - 1));
-              } else if (e.key === "Enter" && items[selectedIdx]) {
+                setSelected((s) => Math.max(0, s - 1));
+              } else if (e.key === "Enter" && filtered[selected]) {
                 e.preventDefault();
-                items[selectedIdx].run();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setOpen(false);
+                filtered[selected].run();
               }
             }}
-            placeholder="Type a command, jump to tab, bookmark, or ask Kova AI…"
-            className="flex-1 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none"
+            placeholder="Search tabs, workspaces, bookmarks, commands, or ask Jarvis..."
+            autoFocus
+            className="flex-1 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
-          <kbd className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--tab-active-bg)] text-[var(--text-secondary)]">
-            ESC
-          </kbd>
+          <span className="text-[11px] font-mono text-[var(--text-muted)]">ESC</span>
         </div>
 
-        <div className="max-h-[340px] overflow-y-auto sequoia-scroll p-1.5 space-y-0.5">
-          {items.map((item, idx) => {
-            const active = idx === selectedIdx;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onMouseEnter={() => setSelectedIdx(idx)}
-                onClick={item.run}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-[8px] text-left transition-colors ${
-                  active
-                    ? "bg-[var(--accent-blue)] text-white"
-                    : "text-[var(--text-primary)] hover:bg-[var(--tab-hover-bg)]"
-                }`}
-              >
-                <span className="shrink-0 opacity-85">{iconFor(item)}</span>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[12.5px] font-medium truncate">
-                    {item.title}
-                  </div>
-                  <div
-                    className={`text-[11px] truncate ${
-                      active ? "text-white/80" : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {item.subtitle}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-          {items.length === 0 && (
-            <div className="py-6 text-center text-[12px] text-[var(--text-secondary)]">
-              No matching commands, tabs, or bookmarks.
-            </div>
-          )}
+        <div className="max-h-[380px] overflow-y-auto p-1.5">
+          {filtered.map((item, idx) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.run}
+              className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                idx === selected ? "bg-[var(--accent-soft)]" : "hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="shrink-0 text-[var(--text-secondary)]">{item.icon}</span>
+                <span className="text-[13px] text-[var(--text-primary)] truncate">
+                  {item.label}
+                </span>
+              </span>
+              <span className="flex items-center gap-2 shrink-0">
+                {item.shortcut && (
+                  <span className="text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-input)] text-[var(--text-muted)]">
+                    {item.shortcut}
+                  </span>
+                )}
+                <span className="text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                  {item.category}
+                </span>
+              </span>
+            </button>
+          ))}
         </div>
       </div>
     </div>
   );
-}
+};

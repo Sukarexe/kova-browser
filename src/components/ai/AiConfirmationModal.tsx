@@ -1,90 +1,65 @@
+import React from "react";
+import { ShieldAlert } from "lucide-react";
+import { useKovaStore } from "../../store/useKovaStore";
 import { useOverlayGuard } from "../../hooks/useOverlayGuard";
-import { useBrowserStore } from "../../store/useBrowserStore";
-import { ShieldIcon } from "../icons/SFSymbols";
 
-export function AiConfirmationModal() {
-  const aiConfirmation = useBrowserStore((s) => s.aiConfirmation);
-  const resolveAiConfirmation = useBrowserStore((s) => s.resolveAiConfirmation);
-  const setAiVoiceState = useBrowserStore((s) => s.setAiVoiceState);
+export const AiConfirmationModal: React.FC = () => {
+  const pending = useKovaStore((s) => s.pendingAiConfirmation);
+  const resolve = useKovaStore((s) => s.resolveAiConfirmation);
 
-  useOverlayGuard("ai-safety-confirm", Boolean(aiConfirmation));
+  useOverlayGuard("ai-safety-confirm", Boolean(pending));
 
-  if (!aiConfirmation) return null;
-
-  const handleDecision = (approved: boolean) => {
-    setAiVoiceState("PROCESSING");
-    resolveAiConfirmation(aiConfirmation.actionId, approved);
-  };
+  if (!pending) return null;
 
   return (
-    <div className="sequoia-fade-enter fixed inset-0 z-[10000] flex items-center justify-center bg-black/45 backdrop-blur-md p-4">
+    <div className="fixed inset-0 z-[2000] bg-black/60 flex items-center justify-center p-4">
       <div
-        className="w-[440px] max-w-[92vw] rounded-[14px] p-5 space-y-4 border"
-        style={{
-          backgroundColor: "var(--bg-popover)",
-          borderColor: "var(--border-subtle)",
-          boxShadow: "var(--shadow-popover)",
-        }}
+        style={{ boxShadow: "var(--shadow-popover)" }}
+        className="w-full max-w-[440px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--danger)]/45 p-5"
       >
-        <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-full bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
-            <ShieldIcon size={18} />
+        <div className="flex items-start gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-[var(--danger-soft)] flex items-center justify-center shrink-0">
+            <ShieldAlert className="w-5 h-5 text-[var(--danger)]" />
           </div>
           <div>
-            <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Confirm High-Risk AI Action
+            <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+              Jarvis Action Approval Required
             </h3>
             <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-              Kova Safety Shield paused execution. Physical click confirmation is
-              required before continuing.
+              Kova Safety Shield paused a high-risk action. Explicit physical confirmation is required.
             </p>
           </div>
         </div>
 
-        <div
-          className="rounded-[9px] p-3 space-y-1.5 border text-[12px]"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-[var(--text-secondary)]">Tool</span>
-            <code className="text-[var(--accent-blue)] font-mono">
-              {aiConfirmation.toolName}
-            </code>
+        <div className="rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] p-3 mb-4 space-y-1.5 text-[12px]">
+          <div>
+            <span className="text-[var(--text-muted)]">Tool:</span>{" "}
+            <span className="font-mono text-[var(--text-primary)]">{pending.toolName}</span>
           </div>
           <div>
-            <span className="text-[var(--text-secondary)] block">Reason</span>
-            <span className="text-amber-400 font-medium">
-              {aiConfirmation.riskReason}
-            </span>
+            <span className="text-[var(--text-muted)]">Reason:</span>{" "}
+            <span className="text-[var(--warning)] font-medium">{pending.riskReason}</span>
           </div>
-          <div>
-            <span className="text-[var(--text-secondary)] block">Target Summary</span>
-            <span className="text-[var(--text-primary)] break-all">
-              {aiConfirmation.summary}
-            </span>
-          </div>
+          <div className="text-[var(--text-primary)] break-words pt-1">{pending.summary}</div>
         </div>
 
         <div className="flex items-center justify-end gap-2">
           <button
             type="button"
-            onClick={() => handleDecision(false)}
-            className="px-3.5 py-1.5 rounded-[8px] text-[12.5px] font-medium text-[var(--text-primary)] bg-[var(--tab-active-bg)] hover:opacity-85"
+            onClick={() => resolve(pending.actionId, false)}
+            className="h-9 px-4 rounded-xl bg-[var(--bg-hover)] hover:bg-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer"
           >
-            Cancel
+            Cancel &amp; Block
           </button>
           <button
             type="button"
-            onClick={() => handleDecision(true)}
-            className="px-3.5 py-1.5 rounded-[8px] text-[12.5px] font-medium text-white bg-amber-500 hover:bg-amber-600"
+            onClick={() => resolve(pending.actionId, true)}
+            className="h-9 px-4 rounded-xl bg-[var(--danger)] hover:opacity-90 text-white text-[12.5px] font-medium cursor-pointer"
           >
-            Approve Once
+            Approve Action
           </button>
         </div>
       </div>
     </div>
   );
-}
+};

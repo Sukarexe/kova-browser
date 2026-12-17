@@ -1,267 +1,265 @@
-export interface VoiceCaptureHandle {
-  stop: () => void;
-  abort: () => void;
+// WebView2-safe audio capture (MediaRecorder + AudioContext RMS VAD) + Anti-Echo TTS
+
+export interface CapturedAudio {
+  audioBase64: string;
+  mimeType: string;
 }
 
-export function playJarvisChime() {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const tones = [587.33, 880]; // D5 -> A5 crisp glass chime
-    tones.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + idx * 0.06);
-      gain.gain.setValueAtTime(0.0001, now + idx * 0.06);
-      gain.gain.exponentialRampToValueAtTime(0.075, now + idx * 0.06 + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.06 + 0.16);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.06);
-      osc.stop(now + idx * 0.06 + 0.18);
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...sub);
+  }
+  return btoa(binary);
+}
+
+export class VoiceCaptureSession {
+  private stream: MediaStream | null = null;
+  private audioCtx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private recorder: MediaRecorder | null = null;
+  private chunks: BlobPart[] = [];
+  private rafId: number | null = null;
+  private maxTimer: number | null = null;
+  private settled = false;
+  private mimeType = "audio/webm";
+  private resolveFn: ((res: CapturedAudio | null) => void) | null = null;
+
+  async capture(
+    onLevel: (level: number) => void,
+    maxDurationMs = 15000,
+    silenceStopMs = 1350
+  ): Promise<CapturedAudio | null> {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Microphone capture API unavailable in this WebView runtime.");
+    }
+
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
     });
-    setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 450);
-  } catch {
-    // ignore WebAudio failures when muted/restricted
-  }
-}
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      const comma = result.indexOf(",");
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.onerror = () => reject(new Error("Failed to read recorded audio."));
-    reader.readAsDataURL(blob);
-  });
-}
+    const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+    this.mimeType =
+      preferredTypes.find((t) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(t)) ||
+      "audio/webm";
 
-export async function startVadVoiceCapture(options: {
-  onLevel: (level: number) => void;
-  onComplete: (audioBase64: string, mimeType: string) => void;
-  onError: (message: string) => void;
-}): Promise<VoiceCaptureHandle> {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    throw new Error("Microphone capture is unavailable in this WebView context.");
-  }
+    this.audioCtx = new AudioContext();
+    const source = this.audioCtx.createMediaStreamSource(this.stream);
+    this.analyser = this.audioCtx.createAnalyser();
+    this.analyser.fftSize = 1024;
+    source.connect(this.analyser);
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-  });
+    this.chunks = [];
+    this.recorder = new MediaRecorder(this.stream, { mimeType: this.mimeType });
 
-  const preferredMimes = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
-    "audio/ogg;codecs=opus",
-  ];
-  const mimeType =
-    preferredMimes.find((m) => MediaRecorder.isTypeSupported(m)) || "audio/webm";
+    return new Promise<CapturedAudio | null>((resolve, reject) => {
+      this.resolveFn = resolve;
 
-  const recorder = new MediaRecorder(stream, { mimeType });
-  const chunks: Blob[] = [];
-  let finished = false;
-  let aborted = false;
-
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext })
-      .webkitAudioContext;
-  const ctx = AudioCtx ? new AudioCtx() : null;
-  const source = ctx ? ctx.createMediaStreamSource(stream) : null;
-  const analyser = ctx ? ctx.createAnalyser() : null;
-  if (source && analyser) {
-    analyser.fftSize = 1024;
-    source.connect(analyser);
-  }
-
-  const dataArray = analyser ? new Uint8Array(analyser.fftSize) : null;
-  let rafId = 0;
-  let heardSpeech = false;
-  const startedAt = performance.now();
-  let lastSpeechAt = startedAt;
-  const MAX_RECORD_MS = 15_000;
-  const SILENCE_STOP_MS = 1_300;
-  const RMS_THRESHOLD = 0.025;
-
-  const cleanupStreams = () => {
-    if (rafId) cancelAnimationFrame(rafId);
-    stream.getTracks().forEach((t) => t.stop());
-    if (ctx && ctx.state !== "closed") {
-      ctx.close().catch(() => {});
-    }
-    options.onLevel(0);
-  };
-
-  recorder.ondataavailable = (ev) => {
-    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-  };
-
-  recorder.onerror = () => {
-    if (finished) return;
-    finished = true;
-    cleanupStreams();
-    options.onError("Microphone recorder failed.");
-  };
-
-  recorder.onstop = async () => {
-    cleanupStreams();
-    if (aborted || finished) return;
-    finished = true;
-    try {
-      const blob = new Blob(chunks, { type: mimeType });
-      if (blob.size < 400) {
-        options.onError("No voice audio captured. Speak slightly louder or hold PTT.");
+      if (!this.recorder) {
+        reject(new Error("MediaRecorder failed to initialize."));
         return;
       }
-      const b64 = await blobToBase64(blob);
-      options.onComplete(b64, mimeType);
-    } catch (err) {
-      options.onError(String(err));
-    }
-  };
 
-  const finishRecording = () => {
-    if (finished || aborted) return;
-    if (recorder.state === "recording") {
-      recorder.stop();
-    }
-  };
+      this.recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          this.chunks.push(ev.data);
+        }
+      };
 
-  const pollVad = () => {
-    if (finished || aborted) return;
-    const now = performance.now();
-    if (analyser && dataArray) {
-      analyser.getByteTimeDomainData(dataArray);
-      let sum = 0;
-      for (let i = 0; i < dataArray.length; i += 1) {
-        const v = (dataArray[i] - 128) / 128;
-        sum += v * v;
+      this.recorder.onerror = () => {
+        this.cleanup();
+        if (!this.settled) {
+          this.settled = true;
+          reject(new Error("Microphone recording interrupted."));
+        }
+      };
+
+      this.recorder.onstop = async () => {
+        const blob = new Blob(this.chunks, { type: this.mimeType });
+        this.cleanup();
+        if (this.settled) return;
+        this.settled = true;
+        if (blob.size < 600) {
+          resolve(null);
+          return;
+        }
+        try {
+          const buf = await blob.arrayBuffer();
+          resolve({
+            audioBase64: arrayBufferToBase64(buf),
+            mimeType: this.mimeType.split(";")[0],
+          });
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error("Failed encoding voice audio."));
+        }
+      };
+
+      this.recorder.start(200);
+
+      // Voice Activity Detection loop (auto-stops after sustained silence post-speech)
+      const data = new Uint8Array(this.analyser!.fftSize);
+      const startedAt = performance.now();
+      let spokeAtLeastOnce = false;
+      let silenceStart = 0;
+
+      const tick = () => {
+        if (this.settled || !this.analyser) return;
+        this.analyser.getByteTimeDomainData(data);
+        let sumSq = 0;
+        for (let i = 0; i < data.length; i++) {
+          const norm = (data[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+        onLevel(Math.min(1, rms * 5.2));
+
+        const now = performance.now();
+        if (rms > 0.024) {
+          spokeAtLeastOnce = true;
+          silenceStart = 0;
+        } else if (spokeAtLeastOnce && now - startedAt > 900) {
+          if (silenceStart === 0) silenceStart = now;
+          if (now - silenceStart >= silenceStopMs) {
+            this.stop();
+            return;
+          }
+        }
+        this.rafId = requestAnimationFrame(tick);
+      };
+
+      this.rafId = requestAnimationFrame(tick);
+      this.maxTimer = window.setTimeout(() => {
+        this.stop();
+      }, maxDurationMs);
+    });
+  }
+
+  stop() {
+    if (this.recorder && this.recorder.state === "recording") {
+      try {
+        this.recorder.stop();
+      } catch {
+        this.cleanup();
       }
-      const rms = Math.sqrt(sum / dataArray.length);
-      options.onLevel(Math.min(1, rms * 6));
-      if (rms > RMS_THRESHOLD) {
-        heardSpeech = true;
-        lastSpeechAt = now;
-      } else if (heardSpeech && now - lastSpeechAt >= SILENCE_STOP_MS) {
-        finishRecording();
-        return;
-      }
     }
+  }
 
-    if (now - startedAt >= MAX_RECORD_MS) {
-      finishRecording();
-      return;
-    }
-
-    rafId = requestAnimationFrame(pollVad);
-  };
-
-  recorder.start(200);
-  rafId = requestAnimationFrame(pollVad);
-
-  return {
-    stop: () => finishRecording(),
-    abort: () => {
-      aborted = true;
-      finished = true;
-      if (recorder.state === "recording") {
-        recorder.stop();
-      } else {
-        cleanupStreams();
+  cancel() {
+    if (!this.settled) {
+      this.settled = true;
+      if (this.recorder && this.recorder.state === "recording") {
+        try {
+          this.recorder.stop();
+        } catch {
+          // ignore
+        }
       }
-    },
-  };
+      this.cleanup();
+      this.resolveFn?.(null);
+    }
+  }
+
+  private cleanup() {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.maxTimer !== null) {
+      clearTimeout(this.maxTimer);
+      this.maxTimer = null;
+    }
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+    }
+    if (this.audioCtx) {
+      this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+    }
+    this.analyser = null;
+    this.recorder = null;
+  }
 }
 
-export function speakJarvis(
-  text: string,
-  options: { speed: number; voiceName?: string },
-  onDone?: () => void
-) {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-    onDone?.();
-    return;
-  }
-  const cleaned = text
-    .replace(/```[\s\S]*?```/g, " code snippet ")
-    .replace(/[#*_`]/g, "")
-    .trim();
-  if (!cleaned) {
-    onDone?.();
-    return;
-  }
-
-  window.speechSynthesis.cancel();
-  const utt = new SpeechSynthesisUtterance(cleaned);
-  const isArabic = /[\u0600-\u06FF]/.test(cleaned);
-  const voices = window.speechSynthesis.getVoices();
-
-  if (options.voiceName) {
-    const exact = voices.find((v) => v.name === options.voiceName);
-    if (exact && (!isArabic || exact.lang.toLowerCase().startsWith("ar"))) {
-      utt.voice = exact;
-    }
-  }
-  if (!utt.voice && isArabic) {
-    const arVoice = voices.find((v) => v.lang.toLowerCase().startsWith("ar"));
-    if (arVoice) utt.voice = arVoice;
-    utt.lang = "ar-SA";
-  } else if (!utt.voice) {
-    const enVoice = voices.find((v) => v.lang.toLowerCase().startsWith("en"));
-    if (enVoice) utt.voice = enVoice;
-    utt.lang = "en-US";
-  }
-
-  utt.rate = Math.min(1.5, Math.max(0.75, options.speed || 1.0));
-  let called = false;
-  const finish = () => {
-    if (called) return;
-    called = true;
-    onDone?.();
-  };
-  utt.onend = finish;
-  utt.onerror = finish;
-  window.speechSynthesis.speak(utt);
-}
-
-export function stopJarvisSpeech() {
-  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+export function stopSpeaking() {
+  if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
   }
 }
 
-export interface SpeechRecognitionCtor {
-  new (): {
-    continuous: boolean;
-    interimResults: boolean;
-    lang: string;
-    onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-    onerror: ((ev: { error: string }) => void) | null;
-    onend: (() => void) | null;
-    start: () => void;
-    stop: () => void;
+export function speakJarvisReply(
+  text: string,
+  language: string,
+  speed: number,
+  preferredVoice: string,
+  onStart: () => void,
+  onDone: () => void
+) {
+  if (!("speechSynthesis" in window) || !text.trim()) {
+    onDone();
+    return;
+  }
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text);
+  const isArabic = language === "ar" || /[\u0600-\u06FF]/.test(text);
+  utter.lang = isArabic ? "ar-SA" : "en-US";
+  utter.rate = Math.max(0.75, Math.min(1.6, speed || 1.05));
+
+  const voices = window.speechSynthesis.getVoices();
+  if (preferredVoice) {
+    const exact = voices.find((v) => v.name === preferredVoice);
+    if (exact) utter.voice = exact;
+  }
+  if (!utter.voice && voices.length > 0) {
+    const prefix = isArabic ? "ar" : "en";
+    const match = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+    if (match) utter.voice = match;
+  }
+
+  let finished = false;
+  const finish = () => {
+    if (!finished) {
+      finished = true;
+      clearTimeout(safetyTimeout);
+      onDone();
+    }
   };
+  const safetyTimeout = window.setTimeout(finish, 25000);
+
+  utter.onstart = () => onStart();
+  utter.onend = finish;
+  utter.onerror = finish;
+  window.speechSynthesis.speak(utter);
 }
 
-export function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return win.SpeechRecognition || win.webkitSpeechRecognition || null;
+export function supportsBrowserSpeechRecognition(): boolean {
+  const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+  return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+}
+
+export function playChime(kind: "start" | "confirm" = "start") {
+  try {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(kind === "start" ? 660 : 520, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(kind === "start" ? 880 : 720, ctx.currentTime + 0.09);
+    gain.gain.setValueAtTime(0.05, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.14);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.15);
+    setTimeout(() => ctx.close().catch(() => {}), 260);
+  } catch {
+    // non-fatal
+  }
 }

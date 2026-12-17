@@ -1,75 +1,61 @@
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use chrono::Utc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
-use crate::adblock_engine::AdblockEngine;
 use crate::agent_bridge;
 use crate::ai_agent;
-use crate::brave_migrator;
 use crate::default_browser;
-use crate::downloads;
 use crate::extensions;
+use crate::kova_shield::KovaShield;
+use crate::migrator;
 use crate::models::{
-    AdblockStatus, AgentBridgeStatus, AgentBridgeTestResult, AiConfig, AiTurnRequest,
-    AiTurnResponse, BookmarkItem, BraveDiscoveryResult, BraveMigrationOptions,
-    BraveMigrationReport, ChromeLayout, CookieImportResult, CredentialItem, DefaultBrowserStatus,
-    DownloadItem, ExtensionItem, HistoryItem, OmniboxSuggestion, PasswordCsvImportResult,
-    PerformanceStats, PrivacyStat, Profile, ReaderStyle, ReadingListItem, SearchEngineItem,
-    SplitViewState, TabGroup, TabHistoryEntry, TabRecord, TabSleepPayload, UserscriptItem,
-    ViewportBounds, YouTubeContext,
+    AgentBridgeStatus, AgentBridgeTestResult, AiConfig, AiTurnRequest, AiTurnResponse,
+    BookmarkItem, BraveDiscoveryResult, BraveMigrationOptions, BraveMigrationReport, ChromeLayout,
+    CookieImportResult, CredentialItem, DefaultBrowserStatus, DownloadItem, ExtensionItem,
+    HistoryItem, OmniboxSuggestion, PasswordCsvImportResult, PerformanceStats, QuickNote,
+    ScreenshotResult, SearchEngineItem, ShieldStatus, ShieldTabReport, SplitViewState, TabGroup,
+    TabHistoryEntry, TabRecord, TabSleepPayload, UserscriptItem, ViewportBounds, Workspace,
+    YouTubeContext,
 };
-use crate::reader_mode;
 use crate::state::AppState;
-use crate::tab_hibernator;
 use crate::webview_manager;
 use crate::window_win32;
 
-fn sorted_profile_tabs(state: &AppState, profile_id: &str) -> Result<Vec<TabRecord>, String> {
+fn sorted_workspace_tabs(state: &AppState, workspace_id: &str) -> Result<Vec<TabRecord>, String> {
     let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
     let mut list: Vec<TabRecord> = tabs
         .values()
-        .filter(|t| t.profile_id == profile_id)
+        .filter(|t| t.workspace_id == workspace_id)
         .cloned()
         .collect();
-    list.sort_by(|a, b| {
-        b.is_pinned
-            .cmp(&a.is_pinned)
-            .then_with(|| a.position.cmp(&b.position))
-    });
+    list.sort_by(|a, b| b.is_pinned.cmp(&a.is_pinned).then_with(|| a.position.cmp(&b.position)));
     Ok(list)
 }
 
 fn sync_active_webview_visibility(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let bounds = *state.viewport.lock().map_err(|e| e.to_string())?;
     let visible = *state.viewport_visible.lock().map_err(|e| e.to_string())?;
-    let active_tab_id = state
-        .active_tab_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-    let split_active = state
-        .split_view
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
+    let active_tab_id = state.active_tab_id.lock().map_err(|e| e.to_string())?.clone();
+    let split = state.split_view.lock().map_err(|e| e.to_string())?.clone();
 
     let should_show = if !visible {
         false
-    } else if let Some((ref l, ref r, _)) = split_active {
+    } else if let Some((ref l, ref r, _)) = split {
         let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         let active_in_split = active_tab_id
             .as_deref()
             .map(|id| id == l || id == r)
             .unwrap_or(false);
         if active_in_split {
-            tabs.get(l).map(|t| t.url != "sequoia://start").unwrap_or(false)
-                || tabs.get(r).map(|t| t.url != "sequoia://start").unwrap_or(false)
+            tabs.get(l).map(|t| t.url != "kova://start").unwrap_or(false)
+                || tabs.get(r).map(|t| t.url != "kova://start").unwrap_or(false)
         } else if let Some(ref id) = active_tab_id {
             tabs.get(id)
-                .map(|t| t.url != "sequoia://start" && !t.is_sleeping)
+                .map(|t| t.url != "kova://start" && !t.is_sleeping)
                 .unwrap_or(false)
         } else {
             false
@@ -77,7 +63,7 @@ fn sync_active_webview_visibility(app: &AppHandle, state: &AppState) -> Result<(
     } else if let Some(ref id) = active_tab_id {
         let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         tabs.get(id)
-            .map(|t| t.url != "sequoia://start" && !t.is_sleeping)
+            .map(|t| t.url != "kova://start" && !t.is_sleeping)
             .unwrap_or(false)
     } else {
         false
@@ -88,7 +74,7 @@ fn sync_active_webview_visibility(app: &AppHandle, state: &AppState) -> Result<(
 }
 
 fn derive_title_from_url(url: &str) -> String {
-    if url == "sequoia://start" {
+    if url == "kova://start" {
         return "Start Page".to_string();
     }
     url::Url::parse(url)
@@ -99,15 +85,15 @@ fn derive_title_from_url(url: &str) -> String {
 }
 
 // =============================================================================
-// Window & Theme Commands
+// Window Controls (Iron Law 2: Direct Rust/Win32 IPC, Solid Opaque Default)
 // =============================================================================
 
 #[tauri::command]
 pub fn win_start_drag(window: tauri::Window) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        return window_win32::start_window_drag_win32(&window)
-            .or_else(|_| window.start_dragging().map_err(|e| e.to_string()));
+        window_win32::start_window_drag_win32(&window)
+            .or_else(|_| window.start_dragging().map_err(|e| e.to_string()))
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -152,37 +138,29 @@ pub fn win_toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
 pub fn set_window_theme(
     window: tauri::Window,
     is_dark: bool,
-    vibrancy_mode: String,
+    surface_mode: String,
 ) -> Result<(), String> {
-    window_win32::apply_sequoia_window_effects(&window, is_dark, &vibrancy_mode);
+    window_win32::apply_window_surface(&window, is_dark, &surface_mode);
     Ok(())
 }
 
 // =============================================================================
-// Viewport Bounds, Airspace & Chrome Layout Synchronization
+// Reference-Counted Overlay Guard & Viewport Bounds
 // =============================================================================
 
 #[tauri::command]
-pub fn push_overlay(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub fn push_overlay(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     {
-        let mut guard = state.active_overlays.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.overlay_ids.lock().map_err(|e| e.to_string())?;
         guard.insert(id);
     }
     sync_active_webview_visibility(&app, &state)
 }
 
 #[tauri::command]
-pub fn pop_overlay(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub fn pop_overlay(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     {
-        let mut guard = state.active_overlays.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.overlay_ids.lock().map_err(|e| e.to_string())?;
         guard.remove(&id);
     }
     sync_active_webview_visibility(&app, &state)
@@ -191,64 +169,30 @@ pub fn pop_overlay(
 #[tauri::command]
 pub fn clear_all_overlays(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     {
-        let mut guard = state.active_overlays.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.overlay_ids.lock().map_err(|e| e.to_string())?;
         guard.clear();
     }
     sync_active_webview_visibility(&app, &state)
 }
 
 #[tauri::command]
-pub fn set_overlay_active(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    active: bool,
-) -> Result<(), String> {
-    {
-        let mut guard = state.active_overlays.lock().map_err(|e| e.to_string())?;
-        if active {
-            guard.insert("legacy-overlay".to_string());
-        } else {
-            guard.remove("legacy-overlay");
-        }
-    }
-    sync_active_webview_visibility(&app, &state)
-}
-
-#[tauri::command]
-pub fn take_pending_launch_urls(state: State<'_, AppState>) -> Result<Vec<String>, String> {
-    let mut guard = state
-        .pending_launch_urls
-        .lock()
-        .map_err(|e| e.to_string())?;
-    Ok(guard.drain(..).collect())
-}
-
-#[tauri::command]
-pub fn check_default_browser() -> DefaultBrowserStatus {
-    default_browser::check_is_default_browser()
-}
-
-#[tauri::command]
-pub fn set_default_browser() -> Result<DefaultBrowserStatus, String> {
-    default_browser::set_as_default_browser()
-}
-
-#[tauri::command]
 pub fn set_chrome_layout(
     app: AppHandle,
     state: State<'_, AppState>,
-    tab_layout: String,
-    sidebar_open: bool,
+    layout_mode: String,
+    sidebar_collapsed: bool,
+    ai_panel_open: bool,
     find_bar_open: bool,
-    ai_panel_open: Option<bool>,
+    split_view_open: bool,
 ) -> Result<(), String> {
     {
         let mut guard = state.chrome_layout.lock().map_err(|e| e.to_string())?;
         *guard = ChromeLayout {
-            tab_layout,
-            sidebar_open,
+            layout_mode,
+            sidebar_collapsed,
+            ai_panel_open,
             find_bar_open,
-            ai_panel_open: ai_panel_open.unwrap_or(false),
+            split_view_open,
         };
     }
     sync_active_webview_visibility(&app, &state)
@@ -266,12 +210,7 @@ pub fn sync_viewport_bounds(
 ) -> Result<(), String> {
     {
         let mut vp = state.viewport.lock().map_err(|e| e.to_string())?;
-        *vp = ViewportBounds {
-            x,
-            y,
-            width,
-            height,
-        };
+        *vp = ViewportBounds { x, y, width, height };
     }
     {
         let mut vis = state.viewport_visible.lock().map_err(|e| e.to_string())?;
@@ -280,18 +219,106 @@ pub fn sync_viewport_bounds(
     sync_active_webview_visibility(&app, &state)
 }
 
+#[tauri::command]
+pub fn take_pending_launch_urls(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let mut guard = state.pending_launch_urls.lock().map_err(|e| e.to_string())?;
+    Ok(guard.drain(..).collect())
+}
+
 // =============================================================================
-// Tab Lifecycle & Navigation Commands
+// Default Browser
 // =============================================================================
 
 #[tauri::command]
+pub fn check_default_browser() -> DefaultBrowserStatus {
+    default_browser::check_is_default_browser()
+}
+
+#[tauri::command]
+pub fn set_default_browser() -> Result<DefaultBrowserStatus, String> {
+    default_browser::set_as_default_browser()
+}
+
+// =============================================================================
+// Workspaces & Tabs
+// =============================================================================
+
+#[tauri::command]
+pub fn get_workspaces(state: State<'_, AppState>) -> Result<Vec<Workspace>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_workspaces()
+}
+
+#[tauri::command]
+pub fn create_workspace(
+    state: State<'_, AppState>,
+    name: String,
+    icon: String,
+    color: String,
+) -> Result<Workspace, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.create_workspace(&name, &icon, &color)
+}
+
+#[tauri::command]
+pub fn switch_workspace(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace_id: String,
+) -> Result<Vec<TabRecord>, String> {
+    ai_agent::close_split_view_internal(&app, &state);
+    {
+        let mut ws = state.active_workspace_id.lock().map_err(|e| e.to_string())?;
+        *ws = workspace_id.clone();
+    }
+    let list = sorted_workspace_tabs(&state, &workspace_id)?;
+    let next_active = list.iter().max_by_key(|t| t.last_accessed).map(|t| t.id.clone());
+    {
+        let mut act = state.active_tab_id.lock().map_err(|e| e.to_string())?;
+        *act = next_active.clone();
+    }
+    if let Some(tid) = next_active {
+        let info = {
+            let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
+            tabs.get_mut(&tid).map(|t| {
+                let u = t.url.clone();
+                let priv_flag = t.is_private;
+                if u != "kova://start" {
+                    t.is_sleeping = false;
+                }
+                (u, priv_flag)
+            })
+        };
+        if let Some((u, is_priv)) = info {
+            if u != "kova://start" && webview_manager::get_tab_webview(&app, &state, &tid).is_none()
+            {
+                let bounds = *state.viewport.lock().map_err(|e| e.to_string())?;
+                webview_manager::spawn_or_claim_tab_webview(&app, &state, &tid, &u, &bounds, is_priv)?;
+            }
+        }
+    }
+    sync_active_webview_visibility(&app, &state)?;
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn delete_workspace(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    {
+        let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
+        for t in tabs.values_mut() {
+            if t.workspace_id == id {
+                t.workspace_id = "main".to_string();
+            }
+        }
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.delete_workspace(&id)
+}
+
+#[tauri::command]
 pub fn get_tabs(state: State<'_, AppState>) -> Result<Vec<TabRecord>, String> {
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-    sorted_profile_tabs(&state, &profile_id)
+    let ws = state.active_workspace_id.lock().map_err(|e| e.to_string())?.clone();
+    sorted_workspace_tabs(&state, &ws)
 }
 
 #[tauri::command]
@@ -301,26 +328,29 @@ pub async fn create_tab(
     url: Option<String>,
     is_private: Option<bool>,
     group_id: Option<String>,
+    workspace_id: Option<String>,
 ) -> Result<TabRecord, String> {
     let target_url = url
         .map(|u| u.trim().to_string())
         .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| "sequoia://start".to_string());
+        .unwrap_or_else(|| "kova://start".to_string());
     let private = is_private.unwrap_or(false);
+    let ws = workspace_id.unwrap_or_else(|| {
+        state
+            .active_workspace_id
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_else(|| "main".to_string())
+    });
 
     let tab_id = Uuid::new_v4().to_string();
     let now = Utc::now().timestamp();
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
     let bounds = *state.viewport.lock().map_err(|e| e.to_string())?;
-
     let position = {
         let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         tabs.values()
-            .filter(|t| t.profile_id == profile_id)
+            .filter(|t| t.workspace_id == ws)
             .map(|t| t.position)
             .max()
             .unwrap_or(-1)
@@ -329,24 +359,23 @@ pub async fn create_tab(
 
     let tab = TabRecord {
         id: tab_id.clone(),
+        workspace_id: ws,
         group_id,
-        profile_id: profile_id.clone(),
         url: target_url.clone(),
         title: derive_title_from_url(&target_url),
         favicon: None,
         is_pinned: false,
         is_private: private,
         is_muted: false,
-        is_loading: target_url != "sequoia://start",
+        is_loading: target_url != "kova://start",
         can_go_back: false,
         can_go_forward: false,
-        is_secure: target_url.starts_with("https://") || target_url.starts_with("sequoia://"),
+        is_secure: target_url.starts_with("https://") || target_url.starts_with("kova://"),
         theme_color: None,
         zoom_level: 1.0,
         position,
         last_accessed: now,
         is_sleeping: false,
-        scroll_y: 0.0,
         is_playing_audio: false,
         blocked_count: 0,
     };
@@ -355,27 +384,25 @@ pub async fn create_tab(
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         tabs.insert(tab_id.clone(), tab.clone());
     }
-    if let Ok(mut last_active) = state.tab_last_active.lock() {
-        last_active.insert(tab_id.clone(), Instant::now());
+    if let Ok(mut la) = state.tab_last_active.lock() {
+        la.insert(tab_id.clone(), Instant::now());
     }
     {
         let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
         *active = Some(tab_id.clone());
     }
-
     if let Ok(db) = state.db.lock() {
         let _ = db.upsert_tab(&tab);
     }
 
-    if target_url != "sequoia://start" {
-        let profile_dir = webview_manager::profile_data_dir(&state.app_data_dir, &profile_id)?;
-        webview_manager::spawn_tab_webview(
+    if target_url != "kova://start" {
+        webview_manager::spawn_or_claim_tab_webview(
             &app,
+            &state,
             &tab_id,
             &target_url,
             &bounds,
             private,
-            profile_dir,
         )?;
     }
 
@@ -398,35 +425,30 @@ pub fn close_tab(
     if touches_split {
         ai_agent::close_split_view_internal(&app, &state);
     }
-    webview_manager::close_tab_webview(&app, &tab_id)?;
+    webview_manager::close_tab_webview(&app, &state, &tab_id)?;
 
     let removed = state.tabs.lock().map_err(|e| e.to_string())?.remove(&tab_id);
     if let Some(tab) = removed {
         state.closed_tabs.lock().map_err(|e| e.to_string())?.push(tab);
     }
-    if let Ok(mut history_map) = state.tab_history.lock() {
-        history_map.remove(&tab_id);
+    if let Ok(mut hm) = state.tab_history.lock() {
+        hm.remove(&tab_id);
     }
-    if let Ok(mut last_req) = state.last_requested_url.lock() {
-        last_req.remove(&tab_id);
+    if let Ok(mut lr) = state.last_requested_url.lock() {
+        lr.remove(&tab_id);
     }
     if let Ok(db) = state.db.lock() {
         let _ = db.delete_tab(&tab_id);
     }
 
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-
+    let ws = state.active_workspace_id.lock().map_err(|e| e.to_string())?.clone();
     let next_active_id = {
         let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
         if active.as_deref() == Some(tab_id.as_str()) {
             let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
             *active = tabs
                 .values()
-                .filter(|t| t.profile_id == profile_id)
+                .filter(|t| t.workspace_id == ws)
                 .max_by_key(|t| t.last_accessed)
                 .map(|t| t.id.clone());
         }
@@ -442,20 +464,17 @@ pub async fn reopen_closed_tab(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<TabRecord>, String> {
-    let last_closed = state
-        .closed_tabs
-        .lock()
-        .map_err(|e| e.to_string())?
-        .pop();
-    let Some(old_tab) = last_closed else {
+    let last_closed = state.closed_tabs.lock().map_err(|e| e.to_string())?.pop();
+    let Some(old) = last_closed else {
         return Ok(None);
     };
     let reopened = create_tab(
         app,
         state,
-        Some(old_tab.url),
-        Some(old_tab.is_private),
-        old_tab.group_id,
+        Some(old.url),
+        Some(old.is_private),
+        old.group_id,
+        Some(old.workspace_id),
     )
     .await?;
     Ok(Some(reopened))
@@ -467,7 +486,7 @@ pub async fn activate_tab(
     state: State<'_, AppState>,
     tab_id: String,
 ) -> Result<(), String> {
-    let (target_url, is_private, profile_id, was_sleeping) = {
+    let (target_url, is_private, was_sleeping) = {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         let tab = tabs
             .get_mut(&tab_id)
@@ -475,39 +494,33 @@ pub async fn activate_tab(
         let was_sleeping = tab.is_sleeping;
         tab.last_accessed = Utc::now().timestamp();
         tab.is_sleeping = false;
-        (
-            tab.url.clone(),
-            tab.is_private,
-            tab.profile_id.clone(),
-            was_sleeping,
-        )
+        (tab.url.clone(), tab.is_private, was_sleeping)
     };
 
-    if let Ok(mut last_active) = state.tab_last_active.lock() {
-        last_active.insert(tab_id.clone(), Instant::now());
+    if let Ok(mut la) = state.tab_last_active.lock() {
+        la.insert(tab_id.clone(), Instant::now());
     }
-
     {
         let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
         *active = Some(tab_id.clone());
     }
 
-    // Lazily materialize sleeping or persisted tabs
-    if target_url != "sequoia://start" && app.get_webview(&tab_id).is_none() {
+    if target_url != "kova://start" && webview_manager::get_tab_webview(&app, &state, &tab_id).is_none()
+    {
         let bounds = *state.viewport.lock().map_err(|e| e.to_string())?;
-        let profile_dir = webview_manager::profile_data_dir(&state.app_data_dir, &profile_id)?;
-        webview_manager::spawn_tab_webview(
+        webview_manager::spawn_or_claim_tab_webview(
             &app,
+            &state,
             &tab_id,
             &target_url,
             &bounds,
             is_private,
-            profile_dir,
         )?;
     }
 
     if was_sleeping {
-        let _ = app.emit_to(
+        let _ = tauri::Emitter::emit_to(
+            &app,
             "main",
             "tab-sleep-changed",
             TabSleepPayload {
@@ -530,26 +543,31 @@ pub async fn navigate_tab(
     let target_url = url.trim().to_string();
     let bounds = *state.viewport.lock().map_err(|e| e.to_string())?;
 
-    let (is_private, profile_id, updated_tab) = {
+    state.tab_counter(&tab_id).store(0, Ordering::Relaxed);
+    if let Ok(mut map) = state.tab_blocked_domains.lock() {
+        map.remove(&tab_id);
+    }
+
+    let (is_private, updated_tab) = {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         let tab = tabs
             .get_mut(&tab_id)
             .ok_or_else(|| format!("Tab '{tab_id}' not found"))?;
         tab.url = target_url.clone();
         tab.title = derive_title_from_url(&target_url);
-        tab.is_loading = target_url != "sequoia://start";
-        tab.is_secure = target_url.starts_with("https://") || target_url.starts_with("sequoia://");
+        tab.is_loading = target_url != "kova://start";
+        tab.is_secure = target_url.starts_with("https://") || target_url.starts_with("kova://");
         tab.theme_color = None;
         tab.blocked_count = 0;
         tab.last_accessed = Utc::now().timestamp();
-        (tab.is_private, tab.profile_id.clone(), tab.clone())
+        (tab.is_private, tab.clone())
     };
 
     if let Ok(db) = state.db.lock() {
         let _ = db.upsert_tab(&updated_tab);
     }
 
-    if target_url == "sequoia://start" {
+    if target_url == "kova://start" {
         let touches_split = state
             .split_view
             .lock()
@@ -559,18 +577,15 @@ pub async fn navigate_tab(
         if touches_split {
             ai_agent::close_split_view_internal(&app, &state);
         }
-        webview_manager::close_tab_webview(&app, &tab_id)?;
-    } else if app.get_webview(&tab_id).is_some() {
-        webview_manager::navigate_tab_webview(&app, &tab_id, &target_url)?;
+        webview_manager::close_tab_webview(&app, &state, &tab_id)?;
     } else {
-        let profile_dir = webview_manager::profile_data_dir(&state.app_data_dir, &profile_id)?;
-        webview_manager::spawn_tab_webview(
+        webview_manager::spawn_or_claim_tab_webview(
             &app,
+            &state,
             &tab_id,
             &target_url,
             &bounds,
             is_private,
-            profile_dir,
         )?;
     }
 
@@ -579,40 +594,38 @@ pub async fn navigate_tab(
 }
 
 #[tauri::command]
-pub fn reload_tab(app: AppHandle, tab_id: String) -> Result<(), String> {
-    webview_manager::reload_tab_webview(&app, &tab_id)
+pub fn reload_tab(app: AppHandle, state: State<'_, AppState>, tab_id: String) -> Result<(), String> {
+    webview_manager::reload_tab_webview(&app, &state, &tab_id)
 }
 
 #[tauri::command]
 pub fn stop_tab(app: AppHandle, state: State<'_, AppState>, tab_id: String) -> Result<(), String> {
-    webview_manager::stop_tab_webview(&app, &tab_id)?;
+    webview_manager::stop_tab_webview(&app, &state, &tab_id)?;
     if let Ok(mut tabs) = state.tabs.lock() {
-        if let Some(tab) = tabs.get_mut(&tab_id) {
-            tab.is_loading = false;
+        if let Some(t) = tabs.get_mut(&tab_id) {
+            t.is_loading = false;
         }
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn go_back(app: AppHandle, tab_id: String) -> Result<(), String> {
-    webview_manager::go_back_webview(&app, &tab_id)
+pub fn go_back(app: AppHandle, state: State<'_, AppState>, tab_id: String) -> Result<(), String> {
+    webview_manager::go_back_webview(&app, &state, &tab_id)
 }
 
 #[tauri::command]
-pub fn go_forward(app: AppHandle, tab_id: String) -> Result<(), String> {
-    webview_manager::go_forward_webview(&app, &tab_id)
+pub fn go_forward(app: AppHandle, state: State<'_, AppState>, tab_id: String) -> Result<(), String> {
+    webview_manager::go_forward_webview(&app, &state, &tab_id)
 }
 
 #[tauri::command]
 pub fn pin_tab(state: State<'_, AppState>, tab_id: String) -> Result<bool, String> {
     let updated = {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        let tab = tabs
-            .get_mut(&tab_id)
-            .ok_or_else(|| format!("Tab '{tab_id}' not found"))?;
-        tab.is_pinned = !tab.is_pinned;
-        tab.clone()
+        let t = tabs.get_mut(&tab_id).ok_or_else(|| "Tab not found".to_string())?;
+        t.is_pinned = !t.is_pinned;
+        t.clone()
     };
     if let Ok(db) = state.db.lock() {
         let _ = db.upsert_tab(&updated);
@@ -624,14 +637,21 @@ pub fn pin_tab(state: State<'_, AppState>, tab_id: String) -> Result<bool, Strin
 pub fn mute_tab(app: AppHandle, state: State<'_, AppState>, tab_id: String) -> Result<bool, String> {
     let muted = {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        let tab = tabs
-            .get_mut(&tab_id)
-            .ok_or_else(|| format!("Tab '{tab_id}' not found"))?;
-        tab.is_muted = !tab.is_muted;
-        tab.is_muted
+        let t = tabs.get_mut(&tab_id).ok_or_else(|| "Tab not found".to_string())?;
+        t.is_muted = !t.is_muted;
+        t.is_muted
     };
-    webview_manager::mute_tab_webview(&app, &tab_id, muted)?;
+    webview_manager::mute_tab_webview(&app, &state, &tab_id, muted)?;
     Ok(muted)
+}
+
+#[tauri::command]
+pub fn toggle_tab_media(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<(), String> {
+    webview_manager::toggle_tab_media_play_pause(&app, &state, &tab_id)
 }
 
 #[tauri::command]
@@ -640,14 +660,17 @@ pub async fn duplicate_tab(
     state: State<'_, AppState>,
     tab_id: String,
 ) -> Result<TabRecord, String> {
-    let (url, is_private, group_id) = {
+    let (url, is_private, group_id, workspace_id) = {
         let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        let tab = tabs
-            .get(&tab_id)
-            .ok_or_else(|| format!("Tab '{tab_id}' not found"))?;
-        (tab.url.clone(), tab.is_private, tab.group_id.clone())
+        let t = tabs.get(&tab_id).ok_or_else(|| "Tab not found".to_string())?;
+        (
+            t.url.clone(),
+            t.is_private,
+            t.group_id.clone(),
+            t.workspace_id.clone(),
+        )
     };
-    create_tab(app, state, Some(url), Some(is_private), group_id).await
+    create_tab(app, state, Some(url), Some(is_private), group_id, Some(workspace_id)).await
 }
 
 #[tauri::command]
@@ -655,8 +678,8 @@ pub fn reorder_tabs(state: State<'_, AppState>, ordered_ids: Vec<String>) -> Res
     {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         for (idx, id) in ordered_ids.iter().enumerate() {
-            if let Some(tab) = tabs.get_mut(id) {
-                tab.position = idx as i64;
+            if let Some(t) = tabs.get_mut(id) {
+                t.position = idx as i64;
             }
         }
     }
@@ -672,40 +695,29 @@ pub fn zoom_tab(
     zoom_level: f64,
 ) -> Result<f64, String> {
     let clamped = zoom_level.clamp(0.25, 3.0);
-    webview_manager::zoom_tab_webview(&app, &tab_id, clamped)?;
-    let tab_url = if let Ok(mut tabs) = state.tabs.lock() {
-        if let Some(tab) = tabs.get_mut(&tab_id) {
-            tab.zoom_level = clamped;
-            Some(tab.url.clone())
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    if let Some(url) = tab_url {
-        if let Some(host) = AdblockEngine::extract_domain(&url) {
-            if let Ok(db) = state.db.lock() {
-                let _ = db.upsert_site_zoom(&host, clamped);
-            }
+    webview_manager::zoom_tab_webview(&app, &state, &tab_id, clamped)?;
+    if let Ok(mut tabs) = state.tabs.lock() {
+        if let Some(t) = tabs.get_mut(&tab_id) {
+            t.zoom_level = clamped;
         }
     }
     Ok(clamped)
 }
 
 #[tauri::command]
-pub fn open_devtools(app: AppHandle, tab_id: String) -> Result<(), String> {
-    webview_manager::open_devtools_webview(&app, &tab_id)
+pub fn open_devtools(app: AppHandle, state: State<'_, AppState>, tab_id: String) -> Result<(), String> {
+    webview_manager::open_devtools_webview(&app, &state, &tab_id)
 }
 
 #[tauri::command]
 pub fn find_in_page(
     app: AppHandle,
+    state: State<'_, AppState>,
     tab_id: String,
     query: String,
     forward: Option<bool>,
 ) -> Result<(), String> {
-    webview_manager::find_in_page_webview(&app, &tab_id, &query, forward.unwrap_or(true))
+    webview_manager::find_in_page_webview(&app, &state, &tab_id, &query, forward.unwrap_or(true))
 }
 
 #[tauri::command]
@@ -713,26 +725,36 @@ pub fn get_tab_history(
     state: State<'_, AppState>,
     tab_id: String,
 ) -> Result<Vec<TabHistoryEntry>, String> {
-    let history_map = state.tab_history.lock().map_err(|e| e.to_string())?;
-    Ok(history_map
-        .get(&tab_id)
-        .map(|(entries, _)| entries.clone())
-        .unwrap_or_default())
+    let map = state.tab_history.lock().map_err(|e| e.to_string())?;
+    Ok(map.get(&tab_id).map(|(e, _)| e.clone()).unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn toggle_reader_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<(), String> {
+    webview_manager::toggle_reader_mode_webview(&app, &state, &tab_id)
+}
+
+#[tauri::command]
+pub async fn capture_visible_page(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ScreenshotResult, String> {
+    webview_manager::capture_visible_page(&app, &state).await
 }
 
 // =============================================================================
-// Tab Groups Commands
+// Tab Groups
 // =============================================================================
 
 #[tauri::command]
 pub fn get_tab_groups(state: State<'_, AppState>) -> Result<Vec<TabGroup>, String> {
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
+    let ws = state.active_workspace_id.lock().map_err(|e| e.to_string())?.clone();
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_tab_groups(&profile_id)
+    db.get_tab_groups(Some(&ws))
 }
 
 #[tauri::command]
@@ -741,32 +763,18 @@ pub fn create_tab_group(
     name: String,
     color: String,
 ) -> Result<TabGroup, String> {
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
+    let ws = state.active_workspace_id.lock().map_err(|e| e.to_string())?.clone();
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.create_tab_group(&profile_id, &name, &color)
-}
-
-#[tauri::command]
-pub fn rename_tab_group(
-    state: State<'_, AppState>,
-    id: String,
-    name: String,
-) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.rename_tab_group(&id, &name)
+    db.create_tab_group(&ws, &name, &color)
 }
 
 #[tauri::command]
 pub fn delete_tab_group(state: State<'_, AppState>, id: String) -> Result<(), String> {
     {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        for tab in tabs.values_mut() {
-            if tab.group_id.as_deref() == Some(id.as_str()) {
-                tab.group_id = None;
+        for t in tabs.values_mut() {
+            if t.group_id.as_deref() == Some(id.as_str()) {
+                t.group_id = None;
             }
         }
     }
@@ -782,126 +790,16 @@ pub fn assign_tab_to_group(
 ) -> Result<(), String> {
     let updated = {
         let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        let tab = tabs
-            .get_mut(&tab_id)
-            .ok_or_else(|| format!("Tab '{tab_id}' not found"))?;
-        tab.group_id = group_id;
-        tab.clone()
+        let t = tabs.get_mut(&tab_id).ok_or_else(|| "Tab not found".to_string())?;
+        t.group_id = group_id;
+        t.clone()
     };
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.upsert_tab(&updated)
 }
 
 // =============================================================================
-// Profiles Commands
-// =============================================================================
-
-#[tauri::command]
-pub fn get_profiles(state: State<'_, AppState>) -> Result<Vec<Profile>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_profiles()
-}
-
-#[tauri::command]
-pub fn create_profile(
-    state: State<'_, AppState>,
-    name: String,
-    color: String,
-    icon: String,
-) -> Result<Profile, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.create_profile(&name, &color, &icon)
-}
-
-#[tauri::command]
-pub fn switch_profile(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    profile_id: String,
-) -> Result<Vec<TabRecord>, String> {
-    let existing_tab_ids: Vec<String> = {
-        let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        tabs.keys().cloned().collect()
-    };
-    for id in existing_tab_ids {
-        let _ = webview_manager::close_tab_webview(&app, &id);
-    }
-
-    let loaded_tabs = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        let exists = db.get_profiles()?.into_iter().any(|p| p.id == profile_id);
-        if !exists {
-            return Err(format!("Profile '{profile_id}' not found"));
-        }
-        db.get_tabs(&profile_id)?
-    };
-
-    let active_target = loaded_tabs
-        .iter()
-        .max_by_key(|t| t.last_accessed)
-        .map(|t| t.id.clone());
-
-    {
-        let mut active_profile = state.active_profile_id.lock().map_err(|e| e.to_string())?;
-        *active_profile = profile_id.clone();
-    }
-
-    let mut active_spawn_info: Option<(String, String, bool)> = None;
-    {
-        let mut tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        tabs.clear();
-        for mut t in loaded_tabs {
-            let is_target = active_target.as_deref() == Some(t.id.as_str());
-            if t.url != "sequoia://start" && !is_target {
-                t.is_sleeping = true;
-            } else if is_target {
-                t.is_sleeping = false;
-                if t.url != "sequoia://start" {
-                    active_spawn_info = Some((t.id.clone(), t.url.clone(), t.is_private));
-                }
-            }
-            tabs.insert(t.id.clone(), t);
-        }
-    }
-
-    {
-        let mut active_tab = state.active_tab_id.lock().map_err(|e| e.to_string())?;
-        *active_tab = active_target;
-    }
-
-    if let Some((tid, target_url, is_private)) = active_spawn_info {
-        let bounds = *state.viewport.lock().map_err(|e| e.to_string())?;
-        let profile_dir = webview_manager::profile_data_dir(&state.app_data_dir, &profile_id)?;
-        webview_manager::spawn_tab_webview(
-            &app,
-            &tid,
-            &target_url,
-            &bounds,
-            is_private,
-            profile_dir,
-        )?;
-    }
-
-    sync_active_webview_visibility(&app, &state)?;
-    sorted_profile_tabs(&state, &profile_id)
-}
-
-#[tauri::command]
-pub fn delete_profile(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let active_profile = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-    if active_profile == id {
-        return Err("Switch to another profile before deleting the active profile".to_string());
-    }
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.delete_profile(&id)
-}
-
-// =============================================================================
-// Bookmarks & Reading List Commands
+// Bookmarks, History & Omnibox
 // =============================================================================
 
 #[tauri::command]
@@ -919,9 +817,11 @@ pub fn add_bookmark(
     favicon: Option<String>,
     is_folder: bool,
 ) -> Result<BookmarkItem, String> {
+    let ws = state.active_workspace_id.lock().ok().map(|g| g.clone());
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.add_bookmark(
         parent_id.as_deref(),
+        ws.as_deref(),
         &title,
         url.as_deref(),
         favicon.as_deref(),
@@ -936,65 +836,15 @@ pub fn delete_bookmark(state: State<'_, AppState>, id: String) -> Result<(), Str
 }
 
 #[tauri::command]
-pub fn get_reading_list(state: State<'_, AppState>) -> Result<Vec<ReadingListItem>, String> {
+pub fn get_history(state: State<'_, AppState>, limit: Option<i64>) -> Result<Vec<HistoryItem>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_reading_list()
+    db.get_history(limit.unwrap_or(100))
 }
 
 #[tauri::command]
-pub fn add_to_reading_list(
-    state: State<'_, AppState>,
-    url: String,
-    title: String,
-    excerpt: Option<String>,
-    favicon: Option<String>,
-) -> Result<ReadingListItem, String> {
+pub fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.add_to_reading_list(&url, &title, excerpt.as_deref(), favicon.as_deref())
-}
-
-#[tauri::command]
-pub fn toggle_reading_list_read(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.toggle_reading_list_read(&id)
-}
-
-#[tauri::command]
-pub fn delete_reading_list_item(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.delete_reading_list_item(&id)
-}
-
-// =============================================================================
-// History & Omnibox Commands
-// =============================================================================
-
-#[tauri::command]
-pub fn get_history(
-    state: State<'_, AppState>,
-    limit: Option<i64>,
-) -> Result<Vec<HistoryItem>, String> {
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_history(&profile_id, limit.unwrap_or(100))
-}
-
-#[tauri::command]
-pub fn get_frequently_visited(
-    state: State<'_, AppState>,
-    limit: Option<i64>,
-) -> Result<Vec<HistoryItem>, String> {
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_frequently_visited(&profile_id, limit.unwrap_or(12))
+    db.clear_history()
 }
 
 #[tauri::command]
@@ -1006,188 +856,187 @@ pub fn search_omnibox(
     if trimmed.is_empty() {
         return Ok(Vec::new());
     }
-
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
     let db = state.db.lock().map_err(|e| e.to_string())?;
-
     let mut results = Vec::new();
     for bm in db.search_bookmarks(trimmed, 5)? {
-        if let Some(url) = bm.url {
+        if let Some(u) = bm.url {
             results.push(OmniboxSuggestion {
                 kind: "bookmark".to_string(),
                 title: bm.title,
-                url,
+                url: u,
                 favicon: bm.favicon,
             });
         }
     }
-
-    for item in db.search_history(&profile_id, trimmed, 6)? {
-        if !results.iter().any(|r| r.url == item.url) {
+    for h in db.search_history(trimmed, 6)? {
+        if !results.iter().any(|r| r.url == h.url) {
             results.push(OmniboxSuggestion {
                 kind: "history".to_string(),
-                title: item.title,
-                url: item.url,
-                favicon: item.favicon,
+                title: h.title,
+                url: h.url,
+                favicon: h.favicon,
             });
         }
     }
-
     Ok(results)
 }
 
-#[tauri::command]
-pub fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
-    let profile_id = state
-        .active_profile_id
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.clear_history(&profile_id)
-}
-
 // =============================================================================
-// Privacy & Adblock Commands
+// Kova Shield (Custom Rust Blocker)
 // =============================================================================
 
 #[tauri::command]
-pub fn get_privacy_stats(state: State<'_, AppState>) -> Result<Vec<PrivacyStat>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_privacy_stats()
-}
-
-#[tauri::command]
-pub fn get_adblock_status(state: State<'_, AppState>) -> Result<AdblockStatus, String> {
-    let (global_enabled, whitelisted_domains) = {
-        let engine = state.adblock.read().map_err(|e| e.to_string())?;
-        (engine.is_global_enabled(), engine.whitelisted_domains_list())
-    };
-    let total_blocked = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_privacy_stats()?
-            .into_iter()
-            .map(|s| s.blocked_count)
-            .sum()
-    };
-    Ok(AdblockStatus {
-        global_enabled,
-        whitelisted_domains,
+pub fn get_shield_status(state: State<'_, AppState>) -> Result<ShieldStatus, String> {
+    let shield = state.shield.read().map_err(|e| e.to_string())?.clone();
+    let total_blocked = state.global_blocked.load(Ordering::Relaxed);
+    Ok(ShieldStatus {
+        global_enabled: shield.is_global_enabled(),
+        rule_count: shield.rule_count(),
         total_blocked,
+        estimated_bytes_saved: total_blocked.saturating_mul(28 * 1024),
+        whitelisted_domains: shield.whitelisted_domains(),
+        custom_rules: shield.custom_rules(),
     })
 }
 
-fn sync_cosmetic_adblock_to_open_webviews(app: &AppHandle, state: &AppState) {
-    let tab_urls: Vec<(String, String)> = state
+#[tauri::command]
+pub fn get_shield_tab_report(
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<ShieldTabReport, String> {
+    let url = state
         .tabs
         .lock()
         .ok()
-        .map(|tabs| {
-            tabs.iter()
-                .filter(|(_, t)| t.url != "sequoia://start" && !t.is_sleeping)
-                .map(|(id, t)| (id.clone(), t.url.clone()))
-                .collect()
-        })
+        .and_then(|m| m.get(&tab_id).map(|t| t.url.clone()))
         .unwrap_or_default();
-
-    let Ok(engine) = state.adblock.read() else {
-        return;
-    };
-    for (tid, url) in tab_urls {
-        let script = engine.get_cosmetic_update_js(&url);
-        let _ = webview_manager::eval_in_tab_webview(app, &tid, &script);
-    }
+    let blocked_count = state.tab_counter(&tab_id).load(Ordering::Relaxed);
+    let recent_domains = state.get_tab_recent_domains(&tab_id);
+    let site_whitelisted = state
+        .shield
+        .read()
+        .map(|s| s.is_site_whitelisted(&url))
+        .unwrap_or(false);
+    Ok(ShieldTabReport {
+        tab_id,
+        blocked_count,
+        recent_domains,
+        site_whitelisted,
+    })
 }
 
 #[tauri::command]
-pub fn toggle_adblock_global(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
-    let enabled = {
-        let mut engine = state.adblock.write().map_err(|e| e.to_string())?;
-        engine.toggle_global()
-    };
+pub fn toggle_shield_global(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ShieldStatus, String> {
+    let next = !state
+        .shield
+        .read()
+        .map_err(|e| e.to_string())?
+        .is_global_enabled();
     {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.set_setting("adblockEnabled", if enabled { "true" } else { "false" })?;
+        db.set_setting("shieldEnabled", if next { "true" } else { "false" })?;
     }
-    sync_cosmetic_adblock_to_open_webviews(&app, &state);
-    Ok(enabled)
+    state.rebuild_shield()?;
+    webview_manager::push_shield_cosmetic_state(&app, &state);
+    get_shield_status(state)
 }
 
 #[tauri::command]
-pub fn toggle_adblock_domain(
+pub fn toggle_shield_domain(
     app: AppHandle,
     state: State<'_, AppState>,
     domain: String,
-) -> Result<bool, String> {
-    let (enabled_for_domain, whitelisted_json) = {
-        let mut engine = state.adblock.write().map_err(|e| e.to_string())?;
-        let enabled = engine.toggle_domain(&domain);
-        let json = serde_json::to_string(&engine.whitelisted_domains_list())
-            .map_err(|e| e.to_string())?;
-        (enabled, json)
-    };
+) -> Result<ShieldStatus, String> {
+    let clean = KovaShield::normalize_domain(&domain);
     {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.set_setting("adblockWhitelistedDomains", &whitelisted_json)?;
+        let cur = db.get_shield_whitelist()?;
+        if cur.contains(&clean) {
+            db.remove_whitelist_domain(&clean)?;
+        } else {
+            db.add_whitelist_domain(&clean)?;
+        }
     }
-    sync_cosmetic_adblock_to_open_webviews(&app, &state);
-    Ok(enabled_for_domain)
+    state.rebuild_shield()?;
+    webview_manager::push_shield_cosmetic_state(&app, &state);
+    get_shield_status(state)
 }
 
 #[tauri::command]
-pub async fn update_filter_lists(state: State<'_, AppState>) -> Result<usize, String> {
-    let filters_dir = state.app_data_dir.join("filters");
-    let count = AdblockEngine::download_filter_lists(filters_dir).await?;
-    let mut engine = state.adblock.write().map_err(|e| e.to_string())?;
-    engine.reload_from_disk();
-    Ok(count)
-}
-
-// =============================================================================
-// Reader Mode Commands
-// =============================================================================
-
-#[tauri::command]
-pub fn toggle_reader_mode(
-    app: AppHandle,
-    tab_id: String,
-    theme: Option<String>,
-    font_family: Option<String>,
-    font_size: Option<u32>,
-) -> Result<(), String> {
-    let style = ReaderStyle {
-        theme: theme.unwrap_or_else(|| "white".to_string()),
-        font_family: font_family.unwrap_or_else(|| "san-francisco".to_string()),
-        font_size: font_size.unwrap_or(18),
-    };
-    let script = reader_mode::build_toggle_reader_script(&style);
-    webview_manager::eval_in_tab_webview(&app, &tab_id, &script)
+pub fn add_shield_custom_rule(
+    state: State<'_, AppState>,
+    rule: String,
+) -> Result<ShieldStatus, String> {
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.add_shield_custom_rule(&rule)?;
+    }
+    state.rebuild_shield()?;
+    get_shield_status(state)
 }
 
 #[tauri::command]
-pub fn update_reader_style(
-    app: AppHandle,
-    tab_id: String,
-    theme: String,
-    font_family: String,
-    font_size: u32,
-) -> Result<(), String> {
-    let style = ReaderStyle {
-        theme,
-        font_family,
-        font_size,
-    };
-    let script = reader_mode::build_update_reader_style_script(&style);
-    webview_manager::eval_in_tab_webview(&app, &tab_id, &script)
+pub fn remove_shield_custom_rule(
+    state: State<'_, AppState>,
+    rule: String,
+) -> Result<ShieldStatus, String> {
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.remove_shield_custom_rule(&rule)?;
+    }
+    state.rebuild_shield()?;
+    get_shield_status(state)
+}
+
+#[tauri::command]
+pub async fn sync_shield_community_lists(state: State<'_, AppState>) -> Result<usize, String> {
+    let cache_dir = state.app_data_dir.join("shield");
+    KovaShield::sync_community_lists(&cache_dir).await?;
+    state.rebuild_shield()
 }
 
 // =============================================================================
-// Userscripts Commands
+// Downloads, Userscripts, Extensions & Notes
 // =============================================================================
+
+#[tauri::command]
+pub fn get_downloads(state: State<'_, AppState>) -> Result<Vec<DownloadItem>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_downloads()
+}
+
+#[tauri::command]
+pub fn clear_downloads(state: State<'_, AppState>) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.clear_downloads()
+}
+
+#[tauri::command]
+pub fn open_download_file(filepath: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &filepath])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn show_in_explorer(filepath: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{filepath}"))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
 
 #[tauri::command]
 pub fn get_userscripts(state: State<'_, AppState>) -> Result<Vec<UserscriptItem>, String> {
@@ -1219,185 +1068,6 @@ pub fn delete_userscript(state: State<'_, AppState>, id: String) -> Result<(), S
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.delete_userscript(&id)
 }
-
-// =============================================================================
-// Downloads Commands
-// =============================================================================
-
-#[tauri::command]
-pub fn get_downloads(state: State<'_, AppState>) -> Result<Vec<DownloadItem>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_downloads()
-}
-
-#[tauri::command]
-pub async fn start_download(app: AppHandle, url: String) -> Result<DownloadItem, String> {
-    downloads::start_http_download(app, url).await
-}
-
-#[tauri::command]
-pub fn open_download_file(filepath: String) -> Result<(), String> {
-    downloads::open_download_file(&filepath)
-}
-
-#[tauri::command]
-pub fn show_in_explorer(filepath: String) -> Result<(), String> {
-    downloads::show_in_explorer(&filepath)
-}
-
-#[tauri::command]
-pub fn clear_downloads(state: State<'_, AppState>) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.clear_downloads()
-}
-
-// =============================================================================
-// Settings Commands
-// =============================================================================
-
-#[tauri::command]
-pub fn get_all_settings(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_all_settings()
-}
-
-#[tauri::command]
-pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.set_setting(&key, &value)
-}
-
-// =============================================================================
-// Performance, RAM Monitor & Tab Hibernation Commands
-// =============================================================================
-
-fn compute_performance_stats(app: &AppHandle, state: &AppState) -> Result<PerformanceStats, String> {
-    let active_webviews = app.webviews().keys().filter(|k| *k != "main").count();
-    let (total_tabs, sleeping_tabs) = {
-        let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
-        let sleeping = tabs.values().filter(|t| t.is_sleeping).count();
-        (tabs.len(), sleeping)
-    };
-    let total_blocked = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_privacy_stats()?
-            .into_iter()
-            .map(|s| s.blocked_count)
-            .sum()
-    };
-    let performance_mode = state
-        .performance_mode
-        .lock()
-        .map_err(|e| e.to_string())?
-        .clone();
-
-    Ok(PerformanceStats {
-        ram_mb: window_win32::get_sequoia_ram_mb(),
-        total_system_ram_mb: window_win32::total_system_ram_mb(),
-        active_webviews,
-        sleeping_tabs,
-        total_tabs,
-        total_blocked,
-        performance_mode,
-        windows_build: window_win32::windows_build_number(),
-    })
-}
-
-#[tauri::command]
-pub fn sleep_tab(app: AppHandle, state: State<'_, AppState>, tab_id: String) -> Result<bool, String> {
-    tab_hibernator::sleep_tab(&app, &state, &tab_id)
-}
-
-#[tauri::command]
-pub fn purge_ram_now(app: AppHandle, state: State<'_, AppState>) -> Result<PerformanceStats, String> {
-    let _ = tab_hibernator::sleep_all_inactive_tabs(&app, &state)?;
-    compute_performance_stats(&app, &state)
-}
-
-#[tauri::command]
-pub fn get_performance_stats(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<PerformanceStats, String> {
-    compute_performance_stats(&app, &state)
-}
-
-#[tauri::command]
-pub fn set_performance_mode(state: State<'_, AppState>, mode: String) -> Result<(), String> {
-    let normalized = match mode.as_str() {
-        "ultra_low_ram" | "max_speed" => mode,
-        _ => "balanced".to_string(),
-    };
-    {
-        let mut guard = state.performance_mode.lock().map_err(|e| e.to_string())?;
-        *guard = normalized.clone();
-    }
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.set_setting("performanceMode", &normalized)
-}
-
-// =============================================================================
-// Deep Brave Browser Migrator Commands
-// =============================================================================
-
-#[tauri::command]
-pub fn discover_brave_profiles(custom_path: Option<String>) -> BraveDiscoveryResult {
-    brave_migrator::discover_brave_profiles(custom_path)
-}
-
-#[tauri::command]
-pub fn check_brave_running() -> bool {
-    brave_migrator::is_brave_running()
-}
-
-#[tauri::command]
-pub async fn run_brave_migration(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    options: BraveMigrationOptions,
-) -> Result<BraveMigrationReport, String> {
-    brave_migrator::run_migration(&app, &state, options)
-}
-
-#[tauri::command]
-pub fn import_brave_passwords_csv(
-    state: State<'_, AppState>,
-    csv_path: String,
-    delete_after: bool,
-) -> Result<PasswordCsvImportResult, String> {
-    brave_migrator::import_brave_passwords_csv(&state, &csv_path, delete_after)
-}
-
-#[tauri::command]
-pub async fn import_cookies_file(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    file_path: String,
-) -> Result<CookieImportResult, String> {
-    brave_migrator::import_cookies_file(&app, &state, &file_path).await
-}
-
-#[tauri::command]
-pub fn get_search_engines(state: State<'_, AppState>) -> Result<Vec<SearchEngineItem>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_search_engines()
-}
-
-#[tauri::command]
-pub fn get_credentials(state: State<'_, AppState>) -> Result<Vec<CredentialItem>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_credentials()
-}
-
-#[tauri::command]
-pub fn delete_credential(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.delete_credential(&id)
-}
-
-// =============================================================================
-// Unpacked Chrome Extensions Loader Commands
-// =============================================================================
 
 #[tauri::command]
 pub fn list_extensions(state: State<'_, AppState>) -> Result<Vec<ExtensionItem>, String> {
@@ -1460,8 +1130,160 @@ pub fn remove_extension(
     Ok(())
 }
 
+#[tauri::command]
+pub fn get_notes(state: State<'_, AppState>) -> Result<Vec<QuickNote>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_notes()
+}
+
+#[tauri::command]
+pub fn save_note(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    title: String,
+    content: String,
+) -> Result<QuickNote, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.save_note(id.as_deref(), &title, &content)
+}
+
+#[tauri::command]
+pub fn delete_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.delete_note(&id)
+}
+
 // =============================================================================
-// Antigravity & Codex Agent Bridge Commands
+// Settings, Performance & Hibernation
+// =============================================================================
+
+#[tauri::command]
+pub fn get_all_settings(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_all_settings()
+}
+
+#[tauri::command]
+pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    if key == "hibernationMinutes" {
+        if let Ok(m) = value.parse::<u64>() {
+            if let Ok(mut g) = state.hibernation_minutes.lock() {
+                *g = m;
+            }
+        }
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.set_setting(&key, &value)
+}
+
+fn compute_performance_stats(app: &AppHandle, state: &AppState) -> Result<PerformanceStats, String> {
+    let active_webviews = app.webviews().keys().filter(|k| *k != "main").count();
+    let (total_tabs, sleeping_tabs) = {
+        let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
+        let sleeping = tabs.values().filter(|t| t.is_sleeping).count();
+        (tabs.len(), sleeping)
+    };
+    let performance_mode = state.performance_mode.lock().map_err(|e| e.to_string())?.clone();
+    Ok(PerformanceStats {
+        ram_mb: window_win32::get_kova_ram_mb(),
+        total_system_ram_mb: window_win32::total_system_ram_mb(),
+        active_webviews,
+        sleeping_tabs,
+        total_tabs,
+        total_blocked: state.global_blocked.load(Ordering::Relaxed),
+        performance_mode,
+        windows_build: window_win32::windows_build_number(),
+    })
+}
+
+#[tauri::command]
+pub fn sleep_tab(app: AppHandle, state: State<'_, AppState>, tab_id: String) -> Result<bool, String> {
+    webview_manager::sleep_tab(&app, &state, &tab_id)
+}
+
+#[tauri::command]
+pub fn purge_ram_now(app: AppHandle, state: State<'_, AppState>) -> Result<PerformanceStats, String> {
+    let _ = webview_manager::sleep_all_inactive_tabs(&app, &state)?;
+    compute_performance_stats(&app, &state)
+}
+
+#[tauri::command]
+pub fn get_performance_stats(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PerformanceStats, String> {
+    compute_performance_stats(&app, &state)
+}
+
+#[tauri::command]
+pub fn set_performance_mode(state: State<'_, AppState>, mode: String) -> Result<(), String> {
+    let normalized = match mode.as_str() {
+        "ultra_low_ram" | "max_speed" => mode,
+        _ => "balanced".to_string(),
+    };
+    {
+        let mut g = state.performance_mode.lock().map_err(|e| e.to_string())?;
+        *g = normalized.clone();
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.set_setting("performanceMode", &normalized)
+}
+
+// =============================================================================
+// Brave Migrator
+// =============================================================================
+
+#[tauri::command]
+pub fn discover_brave_profiles(custom_path: Option<String>) -> BraveDiscoveryResult {
+    migrator::discover_brave_profiles(custom_path)
+}
+
+#[tauri::command]
+pub fn run_brave_migration(
+    state: State<'_, AppState>,
+    options: BraveMigrationOptions,
+) -> Result<BraveMigrationReport, String> {
+    migrator::run_migration(&state, options)
+}
+
+#[tauri::command]
+pub fn import_brave_passwords_csv(
+    state: State<'_, AppState>,
+    csv_path: String,
+    delete_after: bool,
+) -> Result<PasswordCsvImportResult, String> {
+    migrator::import_brave_passwords_csv(&state, &csv_path, delete_after)
+}
+
+#[tauri::command]
+pub async fn import_cookies_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<CookieImportResult, String> {
+    migrator::import_cookies_file(&app, &state, &file_path).await
+}
+
+#[tauri::command]
+pub fn get_credentials(state: State<'_, AppState>) -> Result<Vec<CredentialItem>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_credentials()
+}
+
+#[tauri::command]
+pub fn delete_credential(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.delete_credential(&id)
+}
+
+#[tauri::command]
+pub fn get_search_engines(state: State<'_, AppState>) -> Result<Vec<SearchEngineItem>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_search_engines()
+}
+
+// =============================================================================
+// Antigravity & Codex Agent Bridges
 // =============================================================================
 
 #[tauri::command]
@@ -1493,12 +1315,12 @@ pub fn auto_link_antigravity(state: State<'_, AppState>) -> Result<String, Strin
 pub async fn test_agent_bridge_connection(
     state: State<'_, AppState>,
 ) -> Result<AgentBridgeTestResult, String> {
-    let status = agent_bridge::get_status(&state);
-    Ok(agent_bridge::test_connection(status.cdp_url, status.mcp_url).await)
+    let s = agent_bridge::get_status(&state);
+    Ok(agent_bridge::test_connection(s.cdp_url, s.mcp_url).await)
 }
 
 // =============================================================================
-// Kova AI ("Jarvis"), Split View & Streamer Privacy Blur Commands
+// Kova AI ("Jarvis"), Split View & Privacy Blur
 // =============================================================================
 
 #[tauri::command]
@@ -1551,13 +1373,11 @@ pub fn resolve_ai_confirmation(
     action_id: String,
     approved: bool,
 ) -> Result<(), String> {
-    let sender = {
-        let mut pending = state
-            .pending_ai_confirmations
-            .lock()
-            .map_err(|e| e.to_string())?;
-        pending.remove(&action_id)
-    };
+    let sender = state
+        .pending_ai_confirmations
+        .lock()
+        .map_err(|e| e.to_string())?
+        .remove(&action_id);
     if let Some(tx) = sender {
         let _ = tx.send(approved);
     }
