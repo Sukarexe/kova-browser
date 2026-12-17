@@ -12,6 +12,16 @@ export function useShortcuts() {
       if (e.key === "Escape") {
         if (s.findBarOpen) {
           s.setFindBarOpen(false);
+          if (
+            !s.settingsOpen &&
+            !s.commandPaletteOpen &&
+            !s.migratorOpen &&
+            !s.bookmarksOpen &&
+            !s.historyOpen &&
+            !s.pendingAiConfirmation
+          ) {
+            invoke("clear_all_overlays").catch(() => {});
+          }
           return;
         }
         s.closeAllPopovers();

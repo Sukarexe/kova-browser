@@ -107,10 +107,7 @@ fn configure_webview2_startup_flags() {
 
     let mut args: Vec<String> = vec![
         "--process-per-site",
-        "--enable-gpu-rasterization",
-        "--enable-zero-copy",
         "--enable-quic",
-        "--ignore-gpu-blocklist",
         "--enable-features=BackForwardCache,ParallelDownloading",
         "--disable-background-networking",
         "--disable-component-update",
@@ -319,6 +316,7 @@ pub fn run() {
             commands::clear_downloads,
             commands::open_download_file,
             commands::show_in_explorer,
+            commands::cancel_download,
             commands::get_userscripts,
             commands::save_userscript,
             commands::toggle_userscript,

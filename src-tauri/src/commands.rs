@@ -394,6 +394,9 @@ pub async fn create_tab(
         let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
         *active = Some(tab_id.clone());
     }
+    if let Ok(mut ov) = state.overlay_ids.lock() {
+        ov.clear();
+    }
     state.enqueue_db_write(DbWriteOp::UpsertTab(tab.clone()));
 
     if target_url != "kova://start" {
@@ -505,6 +508,17 @@ pub async fn activate_tab(
         let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
         *active = Some(tab_id.clone());
     }
+    if let Ok(mut ov) = state.overlay_ids.lock() {
+        ov.clear();
+    }
+    if let Some(lbl) = state
+        .tab_webview_labels
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&tab_id).cloned())
+    {
+        webview_manager::invalidate_webview_geometry_cache(&state, &lbl);
+    }
 
     if target_url != "kova://start" && webview_manager::get_tab_webview(&app, &state, &tab_id).is_none()
     {
@@ -566,6 +580,9 @@ pub async fn navigate_tab(
         (tab.is_private, tab.clone())
     };
 
+    if let Ok(mut ov) = state.overlay_ids.lock() {
+        ov.clear();
+    }
     state.enqueue_db_write(DbWriteOp::UpsertTab(updated_tab.clone()));
 
     if target_url == "kova://start" {
@@ -1017,10 +1034,25 @@ pub fn clear_downloads(state: State<'_, AppState>) -> Result<(), String> {
 pub fn open_download_file(filepath: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &filepath])
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows_core::{w, HSTRING};
+
+        let target = HSTRING::from(filepath.as_str());
+        let res = unsafe {
+            ShellExecuteW(
+                Some(HWND::default()),
+                w!("open"),
+                &target,
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res.0 as isize) <= 32 {
+            return Err(format!("Failed launching file (ShellExecuteW code {:?})", res.0));
+        }
     }
     Ok(())
 }
@@ -1029,12 +1061,18 @@ pub fn open_download_file(filepath: String) -> Result<(), String> {
 pub fn show_in_explorer(filepath: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{filepath}"))
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{filepath}\""))
             .spawn()
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_download(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    webview_manager::cancel_download(&app, &state, &id)
 }
 
 #[tauri::command]

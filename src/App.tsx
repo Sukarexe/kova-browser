@@ -164,7 +164,24 @@ export function App() {
         {!isHtmlFullscreen && <VerticalSidebar />}
 
         {/* Webpage Viewport Host */}
-        <div ref={viewportRef} id="viewport-host" className="relative flex-1 min-w-0 h-full overflow-hidden">
+        <div
+          ref={viewportRef}
+          id="viewport-host"
+          onMouseDown={() => {
+            const s = useKovaStore.getState();
+            if (
+              !s.settingsOpen &&
+              !s.commandPaletteOpen &&
+              !s.migratorOpen &&
+              !s.bookmarksOpen &&
+              !s.historyOpen &&
+              !s.pendingAiConfirmation
+            ) {
+              s.closeAllPopovers();
+            }
+          }}
+          className="relative flex-1 min-w-0 h-full overflow-hidden"
+        >
           {isStartPage && !privacyBlur && <StartPage />}
 
           {splitView && !isStartPage && !privacyBlur && (

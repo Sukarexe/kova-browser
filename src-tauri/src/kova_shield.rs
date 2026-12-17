@@ -435,6 +435,60 @@ impl KovaShield {
         self.global_enabled && !self.is_site_whitelisted_fast(url)
     }
 
+    #[inline]
+    pub fn is_direct_download_url(url: &str) -> bool {
+        if starts_with_ascii_ci(url, "blob:") {
+            return true;
+        }
+        let bytes = url.as_bytes();
+        // Find end of path (before '?' or '#') and position of last '.' and '/' in a single pass
+        let mut last_dot = None;
+        let mut last_slash = None;
+        let mut end = bytes.len();
+        for (i, &b) in bytes.iter().enumerate() {
+            match b {
+                b'?' | b'#' => {
+                    end = i;
+                    break;
+                }
+                b'/' => last_slash = Some(i),
+                b'.' => last_dot = Some(i),
+                _ => {}
+            }
+        }
+        let Some(dot) = last_dot else {
+            return false;
+        };
+        if let Some(slash) = last_slash {
+            if dot <= slash {
+                return false;
+            }
+        }
+        let ext = &url[dot..end];
+        let eb = ext.as_bytes();
+        match eb.len() {
+            3 => matches!(
+                eb[1].to_ascii_lowercase(),
+                b'7' | b'g' | b'x'
+            ) && (eq_ascii_ci(ext, ".7z") || eq_ascii_ci(ext, ".gz") || eq_ascii_ci(ext, ".xz")),
+            4 => match eb[1].to_ascii_lowercase() {
+                b'e' => eq_ascii_ci(ext, ".exe"),
+                b'm' => eq_ascii_ci(ext, ".msi") || eq_ascii_ci(ext, ".mp4"),
+                b'z' => eq_ascii_ci(ext, ".zip"),
+                b'r' => eq_ascii_ci(ext, ".rar"),
+                b'p' => eq_ascii_ci(ext, ".pdf") || eq_ascii_ci(ext, ".png"),
+                b'j' => eq_ascii_ci(ext, ".jpg"),
+                b'a' => eq_ascii_ci(ext, ".apk"),
+                b'i' => eq_ascii_ci(ext, ".iso"),
+                b'b' => eq_ascii_ci(ext, ".bin"),
+                b'd' => eq_ascii_ci(ext, ".dmg"),
+                _ => false,
+            },
+            5 => eq_ascii_ci(ext, ".jpeg"),
+            _ => false,
+        }
+    }
+
     /// Zero-allocation network blocker hot path evaluated directly on raw `&str` slices.
     #[inline]
     pub fn should_block_fast<'a>(
@@ -442,7 +496,7 @@ impl KovaShield {
         url: &'a str,
         page_url_or_host: &str,
     ) -> Option<&'a str> {
-        if !self.global_enabled {
+        if !self.global_enabled || Self::is_direct_download_url(url) {
             return None;
         }
         if !page_url_or_host.is_empty() && self.is_site_whitelisted_fast(page_url_or_host) {
@@ -450,6 +504,16 @@ impl KovaShield {
         }
 
         let host = extract_host_slice(url)?;
+
+        // Never intercept Google Account / OAuth UI hosts (pre-filtered to 0 calls on unrelated hosts)
+        if matches!(host.len(), 14 | 19 | 20)
+            && matches!(host.as_bytes()[0], b'a' | b'm' | b'o' | b'A' | b'M' | b'O')
+            && (eq_ascii_ci(host, "accounts.google.com")
+                || eq_ascii_ci(host, "myaccount.google.com")
+                || eq_ascii_ci(host, "ogs.google.com"))
+        {
+            return None;
+        }
 
         // 1. O(1) prefix block check
         if starts_with_ascii_ci(host, "ads.")
@@ -605,6 +669,33 @@ mod tests {
                 "https://github.com/assets/app.js",
                 "https://github.com/Sukarexe/kova-browser"
             )
+            .is_none());
+        assert!(shield
+            .should_block_fast(
+                "blob:https://example.com/72f2c3f8-8242-4847-b1c5",
+                "https://example.com/"
+            )
+            .is_none());
+        assert!(shield
+            .should_block_fast(
+                "https://ads.example.com/installer.exe",
+                "https://example.com/"
+            )
+            .is_none());
+        assert!(shield
+            .should_block_fast(
+                "https://github.com/Sukarexe/kova-browser/archive/refs/tags/v2.0.0.zip",
+                "https://github.com/"
+            )
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://accounts.google.com/ServiceLogin", "https://www.google.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://myaccount.google.com/?utm_source=OGB", "https://www.google.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://ogs.google.com/u/0/widget/account", "https://www.google.com/")
             .is_none());
     }
 

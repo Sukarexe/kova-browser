@@ -9,8 +9,10 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
 use serde::Deserialize;
+#[cfg(not(target_os = "windows"))]
+use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{
-    webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder},
+    webview::{PageLoadEvent, WebviewBuilder},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl,
 };
 use url::Url;
@@ -18,10 +20,20 @@ use uuid::Uuid;
 
 use crate::db::DbWriteOp;
 use crate::extensions;
+use crate::kova_shield::KovaShield;
+#[cfg(target_os = "windows")]
+use crate::state::LiveDownloadOp;
 use crate::models::{
     DownloadItem, FindInPageResult, ScreenshotResult, SelectionActionPayload, ShieldStatsTick,
     TabHistoryEntry, TabRecord, TabSleepPayload, TabUpdatedPayload, ViewportBounds,
 };
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TabsStateSyncPayload {
+    tabs: Vec<TabRecord>,
+    active_tab_id: Option<String>,
+}
 use crate::state::{AppState, WebViewHotMeta};
 use crate::window_win32;
 
@@ -261,6 +273,100 @@ pub fn profile_data_dir(app_data_dir: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+pub fn resolve_downloads_dir(app: &AppHandle) -> PathBuf {
+    let dir = app
+        .path()
+        .download_dir()
+        .ok()
+        .or_else(|| {
+            std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Downloads"))
+        })
+        .unwrap_or_else(|| {
+            app.path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join("Downloads")
+        });
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn sanitize_download_filename(raw: &str) -> String {
+    let candidate = Path::new(raw.trim())
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(raw.trim());
+    let cleaned: String = candidate
+        .chars()
+        .filter(|&c| {
+            !c.is_control()
+                && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
+    if trimmed.is_empty() {
+        "download.bin".to_string()
+    } else {
+        trimmed
+    }
+}
+
+pub fn unique_download_path(dir: &Path, filename: &str) -> PathBuf {
+    let initial = dir.join(filename);
+    if !initial.exists() {
+        return initial;
+    }
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("download");
+    let ext = path.extension().and_then(|e| e.to_str());
+    for idx in 1..10000 {
+        let candidate_name = match ext {
+            Some(e) if !e.is_empty() => format!("{stem} ({idx}).{e}"),
+            _ => format!("{stem} ({idx})"),
+        };
+        let candidate = dir.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{}-{}", Uuid::new_v4(), filename))
+}
+
+pub fn cancel_download(app: &AppHandle, state: &AppState, download_id: &str) -> Result<(), String> {
+    if let Ok(mut active) = state.active_downloads.lock() {
+        if let Some(item) = active.get_mut(download_id) {
+            item.status = "cancelled".to_string();
+            let snapshot = item.clone();
+            state.enqueue_db_write(DbWriteOp::UpsertDownload(snapshot.clone()));
+            let _ = app.emit_to("main", "download-updated", snapshot);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let app_bg = app.clone();
+        let id = download_id.to_string();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(st) = app_bg.try_state::<AppState>() {
+                let op_opt = st
+                    .live_download_ops
+                    .lock()
+                    .ok()
+                    .and_then(|mut map| map.remove(&id));
+                if let Some(op) = op_opt {
+                    unsafe {
+                        let _ = op.0.Cancel();
+                    }
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
 pub fn emit_tab_updated(app: &AppHandle, tab: &TabRecord) {
     let payload = TabUpdatedPayload {
         tab_id: tab.id.clone(),
@@ -277,6 +383,133 @@ pub fn emit_tab_updated(app: &AppHandle, tab: &TabRecord) {
         blocked_count: tab.blocked_count,
     };
     let _ = app.emit_to("main", "tab-updated", payload);
+}
+
+pub fn invalidate_webview_geometry_cache(state: &AppState, wv_label: &str) {
+    if let Ok(mut bc) = state.webview_bounds_cache.lock() {
+        bc.remove(wv_label);
+    }
+    if let Ok(mut vc) = state.webview_visibility_cache.lock() {
+        vc.remove(wv_label);
+    }
+}
+
+pub fn open_url_in_new_tab_immediate(app: &AppHandle, target_url: &str) {
+    let clean_url = target_url.trim().to_string();
+    if clean_url.is_empty() || is_internal_or_error_url(&clean_url) {
+        return;
+    }
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+
+    let ws = state
+        .active_workspace_id
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_else(|| "main".to_string());
+
+    let tab_id = Uuid::new_v4().to_string();
+    let now = Utc::now().timestamp();
+    let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
+    let position = state
+        .tabs
+        .lock()
+        .ok()
+        .map(|tabs| {
+            tabs.values()
+                .filter(|t| t.workspace_id == ws)
+                .map(|t| t.position)
+                .max()
+                .unwrap_or(-1)
+                + 1
+        })
+        .unwrap_or(0);
+
+    let title = Url::parse(&clean_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| clean_url.clone());
+
+    let tab = TabRecord {
+        id: tab_id.clone(),
+        workspace_id: ws.clone(),
+        group_id: None,
+        url: clean_url.clone(),
+        title,
+        favicon: None,
+        is_pinned: false,
+        is_private: false,
+        is_muted: false,
+        is_loading: true,
+        can_go_back: false,
+        can_go_forward: false,
+        is_secure: clean_url.starts_with("https://"),
+        theme_color: None,
+        zoom_level: 1.0,
+        position,
+        last_accessed: now,
+        is_sleeping: false,
+        is_playing_audio: false,
+        blocked_count: 0,
+    };
+
+    if let Ok(mut tabs) = state.tabs.lock() {
+        tabs.insert(tab_id.clone(), tab.clone());
+    }
+    if let Ok(mut la) = state.tab_last_active.lock() {
+        la.insert(tab_id.clone(), Instant::now());
+    }
+    if let Ok(mut active) = state.active_tab_id.lock() {
+        *active = Some(tab_id.clone());
+    }
+    if let Ok(mut ov) = state.overlay_ids.lock() {
+        ov.clear();
+    }
+    state.enqueue_db_write(DbWriteOp::UpsertTab(tab));
+
+    if let Err(err) =
+        spawn_or_claim_tab_webview(app, &state, &tab_id, &clean_url, &bounds, false)
+    {
+        eprintln!("[kova-newwindow] Failed opening tab for '{clean_url}': {err}");
+    }
+    if let Some(lbl) = state
+        .tab_webview_labels
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&tab_id).cloned())
+    {
+        invalidate_webview_geometry_cache(&state, &lbl);
+    }
+    apply_safe_viewport_bounds(app, &state, &bounds, true);
+
+    let ws_tabs_opt = if let Ok(tabs_map) = state.tabs.lock() {
+        let mut ws_tabs: Vec<TabRecord> = tabs_map
+            .values()
+            .filter(|t| t.workspace_id == ws)
+            .cloned()
+            .collect();
+        ws_tabs.sort_by(|a, b| {
+            b.is_pinned
+                .cmp(&a.is_pinned)
+                .then_with(|| a.position.cmp(&b.position))
+        });
+        Some(ws_tabs)
+    } else {
+        None
+    };
+    if let Some(ws_tabs) = ws_tabs_opt {
+        let _ = app.emit_to(
+            "main",
+            "tabs-state-sync",
+            TabsStateSyncPayload {
+                tabs: ws_tabs,
+                active_tab_id: Some(tab_id),
+            },
+        );
+    }
 }
 
 fn resolve_tab_id_for_wv(state: &AppState, wv_label: &str) -> Option<String> {
@@ -585,20 +818,29 @@ fn attach_native_webview2_hooks(
     child: &tauri::Webview,
     wv_label: &str,
     initial_url: Option<String>,
+    is_prewarmed: bool,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_WEB_ERROR_STATUS,
+        ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+        COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PROCESS_FAILED_KIND,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
     };
     use webview2_com::{
-        take_pwstr, AcceleratorKeyPressedEventHandler,
+        take_pwstr, AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
         ContainsFullScreenElementChangedEventHandler, DocumentTitleChangedEventHandler,
-        HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
-        NavigationCompletedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
+        DownloadStartingEventHandler, HistoryChangedEventHandler,
+        IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler,
+        NewWindowRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
+        StateChangedEventHandler, WebMessageReceivedEventHandler,
         WebResourceRequestedEventHandler,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -1023,6 +1265,367 @@ fn attach_native_webview2_hooks(
                 );
             }
             stored_tokens.push(err_token);
+
+            // 8b. Native WebView2 DownloadStarting Pipeline (C++ high-speed download + live progress)
+            if let Ok(core4) = core.cast::<ICoreWebView2_4>() {
+                let app_dl_hook = app_for_com.clone();
+                let mut dl_token: i64 = 0;
+                let reg_res = unsafe {
+                    core4.add_DownloadStarting(
+                        &DownloadStartingEventHandler::create(Box::new(move |_sender, args| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let Ok(operation) = args.DownloadOperation() else {
+                                return Ok(());
+                            };
+
+                            let mut uri_pwstr = PWSTR::null();
+                            let dl_url = if operation.Uri(&mut uri_pwstr).is_ok() {
+                                take_pwstr(uri_pwstr)
+                            } else {
+                                String::new()
+                            };
+
+                            let mut rfp_pwstr = PWSTR::null();
+                            let suggested = if args.ResultFilePath(&mut rfp_pwstr).is_ok() {
+                                take_pwstr(rfp_pwstr)
+                            } else {
+                                String::new()
+                            };
+
+                            let fallback_name = Url::parse(&dl_url)
+                                .ok()
+                                .and_then(|u| {
+                                    u.path_segments()
+                                        .and_then(|mut s| s.next_back())
+                                        .map(str::to_string)
+                                })
+                                .unwrap_or_else(|| "download.bin".to_string());
+                            let raw_name = if suggested.trim().is_empty() {
+                                fallback_name
+                            } else {
+                                suggested
+                            };
+                            let clean_name = sanitize_download_filename(&raw_name);
+                            let dl_dir = resolve_downloads_dir(&app_dl_hook);
+                            let dest_path = unique_download_path(&dl_dir, &clean_name);
+                            let dest_str = dest_path.to_string_lossy().to_string();
+                            let final_filename = dest_path
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or(&clean_name)
+                                .to_string();
+
+                            let res_path = args.SetResultFilePath(&HSTRING::from(dest_str.as_str()));
+                            // Hide Edge popup UI while letting WebView2 perform the actual download
+                            let res_handled = args.SetHandled(true);
+                            eprintln!(
+                                "[kova-dl] DownloadStarting url={dl_url} -> {dest_str} (set_path={:?}, set_handled={:?})",
+                                res_path, res_handled
+                            );
+
+                            let mut total_bytes = 0i64;
+                            let _ = operation.TotalBytesToReceive(&mut total_bytes);
+                            let mut received_bytes = 0i64;
+                            let _ = operation.BytesReceived(&mut received_bytes);
+
+                            let dl_id = Uuid::new_v4().to_string();
+                            let initial_item = DownloadItem {
+                                id: dl_id.clone(),
+                                url: dl_url.clone(),
+                                filename: final_filename,
+                                filepath: dest_str.clone(),
+                                total_bytes: total_bytes.max(0),
+                                received_bytes: received_bytes.max(0),
+                                status: "in_progress".to_string(),
+                                started_at: Utc::now().timestamp(),
+                            };
+
+                            if let Some(state) = app_dl_hook.try_state::<AppState>() {
+                                if let Ok(mut active) = state.active_downloads.lock() {
+                                    active.insert(dl_id.clone(), initial_item.clone());
+                                }
+                                if let Ok(mut ops) = state.live_download_ops.lock() {
+                                    ops.insert(dl_id.clone(), LiveDownloadOp(operation.clone()));
+                                }
+                                state.enqueue_db_write(DbWriteOp::UpsertDownload(
+                                    initial_item.clone(),
+                                ));
+                            }
+                            let _ = app_dl_hook.emit_to("main", "download-updated", initial_item);
+
+                            // Progress updates (~250ms throttled)
+                            let app_prog = app_dl_hook.clone();
+                            let dl_id_prog = dl_id.clone();
+                            let op_prog = operation.clone();
+                            let last_emit = Arc::new(std::sync::Mutex::new(
+                                Instant::now() - Duration::from_millis(300),
+                            ));
+                            let mut prog_token: i64 = 0;
+                            let _ = operation.add_BytesReceivedChanged(
+                                &BytesReceivedChangedEventHandler::create(Box::new(
+                                    move |_op, _| {
+                                        let should_emit = last_emit
+                                            .lock()
+                                            .map(|mut t| {
+                                                if t.elapsed() >= Duration::from_millis(250) {
+                                                    *t = Instant::now();
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            })
+                                            .unwrap_or(false);
+                                        if !should_emit {
+                                            return Ok(());
+                                        }
+                                        let mut rx = 0i64;
+                                        let mut tot = 0i64;
+                                        let _ = op_prog.BytesReceived(&mut rx);
+                                        let _ = op_prog.TotalBytesToReceive(&mut tot);
+                                        if let Some(state) = app_prog.try_state::<AppState>() {
+                                            let updated = state
+                                                .active_downloads
+                                                .lock()
+                                                .ok()
+                                                .and_then(|mut map| {
+                                                    map.get_mut(&dl_id_prog).map(|item| {
+                                                        item.received_bytes = rx.max(0);
+                                                        if tot > 0 {
+                                                            item.total_bytes = tot;
+                                                        }
+                                                        item.clone()
+                                                    })
+                                                });
+                                            if let Some(item) = updated {
+                                                let _ = app_prog.emit_to(
+                                                    "main",
+                                                    "download-updated",
+                                                    item,
+                                                );
+                                            }
+                                        }
+                                        Ok(())
+                                    },
+                                )),
+                                &mut prog_token,
+                            );
+
+                            // Completion / Interruption updates
+                            let app_state_cb = app_dl_hook.clone();
+                            let dl_id_state = dl_id;
+                            let op_state = operation.clone();
+                            let dest_state = PathBuf::from(&dest_str);
+                            let mut state_token: i64 = 0;
+                            let _ = operation.add_StateChanged(
+                                &StateChangedEventHandler::create(Box::new(move |_op, _| {
+                                    let mut st = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
+                                    if op_state.State(&mut st).is_err() {
+                                        return Ok(());
+                                    }
+                                    let status_str = if st == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED
+                                    {
+                                        "completed"
+                                    } else if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                                        "interrupted"
+                                    } else {
+                                        return Ok(());
+                                    };
+
+                                    let mut rx = 0i64;
+                                    let mut tot = 0i64;
+                                    let _ = op_state.BytesReceived(&mut rx);
+                                    let _ = op_state.TotalBytesToReceive(&mut tot);
+                                    let disk_size = fs::metadata(&dest_state)
+                                        .map(|m| m.len() as i64)
+                                        .unwrap_or(0);
+                                    eprintln!(
+                                        "[kova-dl] StateChanged id={dl_id_state} status={status_str} rx={rx} tot={tot} disk={disk_size}"
+                                    );
+
+                                    if let Some(state) = app_state_cb.try_state::<AppState>() {
+                                        if let Ok(mut ops) = state.live_download_ops.lock() {
+                                            ops.remove(&dl_id_state);
+                                        }
+                                        let final_item = state
+                                            .active_downloads
+                                            .lock()
+                                            .ok()
+                                            .and_then(|mut map| map.remove(&dl_id_state))
+                                            .map(|mut item| {
+                                                if item.status == "cancelled" {
+                                                    return item;
+                                                }
+                                                let resolved_total = tot.max(rx).max(disk_size);
+                                                item.status = status_str.to_string();
+                                                item.received_bytes = if status_str == "completed" {
+                                                    resolved_total
+                                                } else {
+                                                    rx.max(0)
+                                                };
+                                                item.total_bytes = resolved_total;
+                                                item
+                                            });
+                                        if let Some(item) = final_item {
+                                            state.enqueue_db_write(DbWriteOp::UpsertDownload(
+                                                item.clone(),
+                                            ));
+                                            let _ = app_state_cb.emit_to(
+                                                "main",
+                                                "download-updated",
+                                                item,
+                                            );
+                                        }
+                                    }
+                                    Ok(())
+                                })),
+                                &mut state_token,
+                            );
+
+                            Ok(())
+                        })),
+                        &mut dl_token,
+                    )
+                };
+                if let Err(err) = reg_res {
+                    eprintln!("[kova-dl] Failed registering DownloadStarting: {err:?}");
+                }
+                stored_tokens.push(dl_token);
+            }
+
+            // 8c. Native WebView2 NewWindowRequested (Google Account / target="_blank" / iframe links)
+            let app_nw = app_for_com.clone();
+            let mut nw_token: i64 = 0;
+            unsafe {
+                let _ = core.add_NewWindowRequested(
+                    &NewWindowRequestedEventHandler::create(Box::new(move |_sender, args| {
+                        let Some(args) = args else {
+                            return Ok(());
+                        };
+                        let mut uri_pwstr = PWSTR::null();
+                        let uri = if args.Uri(&mut uri_pwstr).is_ok() {
+                            take_pwstr(uri_pwstr)
+                        } else {
+                            String::new()
+                        };
+                        let trimmed = uri.trim().to_string();
+                        if trimmed.is_empty()
+                            || trimmed.eq_ignore_ascii_case("about:blank")
+                            || trimmed.to_ascii_lowercase().starts_with("blob:")
+                            || KovaShield::is_direct_download_url(&trimmed)
+                        {
+                            // Allow OAuth/JS-scripted popups & blob downloads to proceed naturally
+                            let _ = args.SetHandled(false);
+                        } else {
+                            let _ = args.SetHandled(true);
+                            let app_dispatch = app_nw.clone();
+                            let _ = app_nw.clone().run_on_main_thread(move || {
+                                open_url_in_new_tab_immediate(&app_dispatch, &trimmed);
+                            });
+                        }
+                        Ok(())
+                    })),
+                    &mut nw_token,
+                );
+            }
+            stored_tokens.push(nw_token);
+
+            // 8d. Native ProcessFailed Auto-Recovery (eliminates black screen on GPU/renderer crash)
+            let app_pf = app_for_com.clone();
+            let lbl_pf = wv_label_for_com.clone();
+            let mut pf_token: i64 = 0;
+            unsafe {
+                let _ = core.add_ProcessFailed(
+                    &ProcessFailedEventHandler::create(Box::new(move |_sender, args| {
+                        let Some(args) = args else {
+                            return Ok(());
+                        };
+                        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                        if args.ProcessFailedKind(&mut kind).is_err() {
+                            return Ok(());
+                        }
+                        let is_fatal = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                            || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                            || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED
+                            || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED;
+                        if !is_fatal {
+                            return Ok(());
+                        }
+                        eprintln!("[kova-recovery] ProcessFailed kind={kind:?} wv={lbl_pf}");
+                        let app_rec = app_pf.clone();
+                        let lbl_rec = lbl_pf.clone();
+                        let browser_exited =
+                            kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+                        let _ = app_pf.clone().run_on_main_thread(move || {
+                            let Some(state) = app_rec.try_state::<AppState>() else {
+                                return;
+                            };
+                            let Some(tid) = resolve_tab_id_for_wv(&state, &lbl_rec) else {
+                                return;
+                            };
+                            if !browser_exited {
+                                if let Some(wv) = app_rec.get_webview(&lbl_rec) {
+                                    if wv.reload().is_ok() {
+                                        invalidate_webview_geometry_cache(&state, &lbl_rec);
+                                        let bounds =
+                                            state.viewport.lock().map(|g| *g).unwrap_or_default();
+                                        let is_active = state
+                                            .active_tab_id
+                                            .lock()
+                                            .ok()
+                                            .and_then(|g| g.clone())
+                                            .as_deref()
+                                            == Some(tid.as_str());
+                                        if is_active {
+                                            apply_safe_viewport_bounds(
+                                                &app_rec,
+                                                &state,
+                                                &bounds,
+                                                true,
+                                            );
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
+                            let tab_info = state
+                                .tabs
+                                .lock()
+                                .ok()
+                                .and_then(|m| m.get(&tid).map(|t| (t.url.clone(), t.is_private)));
+                            let _ = close_tab_webview(&app_rec, &state, &tid);
+                            if let Some((url, is_priv)) = tab_info {
+                                if !is_internal_or_error_url(&url) {
+                                    let bounds =
+                                        state.viewport.lock().map(|g| *g).unwrap_or_default();
+                                    let _ = spawn_or_claim_tab_webview(
+                                        &app_rec,
+                                        &state,
+                                        &tid,
+                                        &url,
+                                        &bounds,
+                                        is_priv,
+                                    );
+                                    let is_active = state
+                                        .active_tab_id
+                                        .lock()
+                                        .ok()
+                                        .and_then(|g| g.clone())
+                                        .as_deref()
+                                        == Some(tid.as_str());
+                                    if is_active {
+                                        apply_safe_viewport_bounds(&app_rec, &state, &bounds, true);
+                                    }
+                                }
+                            }
+                        });
+                        Ok(())
+                    })),
+                    &mut pf_token,
+                );
+            }
+            stored_tokens.push(pf_token);
         }
 
         // 9. AcceleratorKeyPressed (shortcuts work even while webpage focused)
@@ -1061,6 +1664,21 @@ fn attach_native_webview2_hooks(
             if let Ok(mut map) = state.webview_tokens.lock() {
                 map.insert(wv_label_for_com.clone(), stored_tokens);
             }
+            if is_prewarmed {
+                unsafe {
+                    let _ = controller.SetIsVisible(false);
+                }
+                if let Ok(mut vc) = state.webview_visibility_cache.lock() {
+                    vc.insert(wv_label_for_com.clone(), false);
+                }
+                let prev = state.prewarming_in_flight.load(Ordering::Acquire);
+                if prev > 0 {
+                    state.prewarming_in_flight.fetch_sub(1, Ordering::Release);
+                }
+                if let Ok(mut pool) = state.prewarmed_labels.lock() {
+                    pool.push_back(wv_label_for_com.clone());
+                }
+            }
         }
 
         // Navigate AFTER every hook/filter is armed
@@ -1081,6 +1699,7 @@ fn spawn_raw_webview(
     is_private: bool,
     profile_dir: PathBuf,
     initial_url: Option<String>,
+    is_prewarmed: bool,
 ) -> Result<(), String> {
     let window = app
         .get_window("main")
@@ -1091,7 +1710,9 @@ fn spawn_raw_webview(
     let lbl_nav = wv_label.to_string();
     let app_load = app.clone();
     let lbl_load = wv_label.to_string();
+    #[cfg(not(target_os = "windows"))]
     let app_dl = app.clone();
+    #[cfg(not(target_os = "windows"))]
     let app_new_win = app.clone();
 
     let mut builder = WebviewBuilder::new(wv_label, WebviewUrl::External(blank_url))
@@ -1266,8 +1887,24 @@ fn spawn_raw_webview(
                     });
                 }
             }
-        })
-        .on_download(move |_webview, event| {
+        });
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        builder = builder.on_new_window(move |url, _features| {
+            if url.scheme().eq_ignore_ascii_case("blob")
+                || crate::kova_shield::KovaShield::is_direct_download_url(url.as_str())
+            {
+                return NewWindowResponse::Allow;
+            }
+            let _ = app_new_win.emit_to("main", "open-url-in-new-tab", url.to_string());
+            NewWindowResponse::Deny
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        builder = builder.on_download(move |_webview, event| {
             match event {
                 DownloadEvent::Requested { url, destination } => {
                     let filename = destination
@@ -1282,7 +1919,7 @@ fn spawn_raw_webview(
                         filepath: destination.to_string_lossy().to_string(),
                         total_bytes: 0,
                         received_bytes: 0,
-                        status: "downloading".to_string(),
+                        status: "in_progress".to_string(),
                         started_at: Utc::now().timestamp(),
                     };
                     if let Some(state) = app_dl.try_state::<AppState>() {
@@ -1324,7 +1961,7 @@ fn spawn_raw_webview(
                             status: if success {
                                 "completed".to_string()
                             } else {
-                                "failed".to_string()
+                                "interrupted".to_string()
                             },
                             started_at: existing
                                 .map(|d| d.started_at)
@@ -1337,11 +1974,8 @@ fn spawn_raw_webview(
                 _ => {}
             }
             true
-        })
-        .on_new_window(move |url, _features| {
-            let _ = app_new_win.emit_to("main", "open-url-in-new-tab", url.to_string());
-            NewWindowResponse::Deny
         });
+    }
 
     if !is_private {
         builder = builder.data_directory(profile_dir);
@@ -1374,19 +2008,32 @@ fn spawn_raw_webview(
     }
 
     #[cfg(target_os = "windows")]
-    attach_native_webview2_hooks(app, &child, wv_label, initial_url);
+    attach_native_webview2_hooks(app, &child, wv_label, initial_url, is_prewarmed);
 
     #[cfg(not(target_os = "windows"))]
-    if let Some(target) = initial_url {
-        if let Ok(u) = Url::parse(&target) {
-            let _ = child.navigate(u);
+    {
+        if is_prewarmed {
+            if let Some(state) = app.try_state::<AppState>() {
+                let prev = state.prewarming_in_flight.load(Ordering::Acquire);
+                if prev > 0 {
+                    state.prewarming_in_flight.fetch_sub(1, Ordering::Release);
+                }
+                if let Ok(mut pool) = state.prewarmed_labels.lock() {
+                    pool.push_back(wv_label.to_string());
+                }
+            }
+        }
+        if let Some(target) = initial_url {
+            if let Ok(u) = Url::parse(&target) {
+                let _ = child.navigate(u);
+            }
         }
     }
 
     Ok(())
 }
 
-/// Keeps 1-2 blank non-private WebView2 children ready in RAM so opening/navigating a new tab takes 0ms.
+/// Keeps 1-2 initialized non-private WebView2 children ready in RAM so opening/navigating a new tab takes 0ms.
 pub fn ensure_prewarmed_pool(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -1398,7 +2045,7 @@ pub fn ensure_prewarmed_pool(app: &AppHandle) {
         .map(|m| if m.as_str() == "ultra_low_ram" { 1 } else { 2 })
         .unwrap_or(2);
 
-    let current_len = state
+    let ready_len = state
         .prewarmed_labels
         .lock()
         .ok()
@@ -1407,7 +2054,8 @@ pub fn ensure_prewarmed_pool(app: &AppHandle) {
             q.len()
         })
         .unwrap_or(0);
-    if current_len >= target_pool {
+    let in_flight = state.prewarming_in_flight.load(Ordering::Acquire);
+    if ready_len + in_flight >= target_pool {
         return;
     }
 
@@ -1417,13 +2065,17 @@ pub fn ensure_prewarmed_pool(app: &AppHandle) {
     let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
     let warm_label = format!("wv-warm-{}", Uuid::new_v4());
 
-    if spawn_raw_webview(app, &warm_label, &bounds, false, pdir, None).is_ok() {
-        if let Ok(mut g) = state.prewarmed_labels.lock() {
-            g.push_back(warm_label);
+    // Only push to `prewarmed_labels` after `attach_native_webview2_hooks` finishes on the WebView!
+    state.prewarming_in_flight.fetch_add(1, Ordering::Release);
+    if spawn_raw_webview(app, &warm_label, &bounds, false, pdir, None, true).is_err() {
+        let prev = state.prewarming_in_flight.load(Ordering::Acquire);
+        if prev > 0 {
+            state.prewarming_in_flight.fetch_sub(1, Ordering::Release);
         }
+        return;
     }
 
-    if current_len + 1 < target_pool {
+    if ready_len + in_flight + 1 < target_pool {
         let app_more = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(250)).await;
@@ -1453,6 +2105,14 @@ pub fn spawn_or_claim_tab_webview(
     is_private: bool,
 ) -> Result<(), String> {
     if let Some(wv) = get_tab_webview(app, state, tab_id) {
+        if let Some(lbl) = state
+            .tab_webview_labels
+            .lock()
+            .ok()
+            .and_then(|m| m.get(tab_id).cloned())
+        {
+            invalidate_webview_geometry_cache(state, &lbl);
+        }
         record_last_requested_url(state, tab_id, target_url);
         let parsed = Url::parse(target_url).map_err(|e| e.to_string())?;
         return wv.navigate(parsed).map_err(|e| e.to_string());
@@ -1460,7 +2120,7 @@ pub fn spawn_or_claim_tab_webview(
 
     let _ = Url::parse(target_url).map_err(|e| format!("Invalid URL '{target_url}': {e}"))?;
 
-    // Non-private tabs claim a pre-warmed 0ms pool WebView when available
+    // Non-private tabs claim a fully-initialized pre-warmed pool WebView when available
     if !is_private {
         let warm_opt = state.prewarmed_labels.lock().ok().and_then(|mut q| {
             while let Some(lbl) = q.pop_front() {
@@ -1477,6 +2137,7 @@ pub fn spawn_or_claim_tab_webview(
             if let Ok(mut rev) = state.webview_label_to_tab.lock() {
                 rev.insert(warm_lbl.clone(), tab_id.to_string());
             }
+            invalidate_webview_geometry_cache(state, &warm_lbl);
             update_hot_meta_for_tab(state, &warm_lbl, tab_id, target_url);
             record_last_requested_url(state, tab_id, target_url);
             if let Some(wv) = app.get_webview(&warm_lbl) {
@@ -1496,10 +2157,19 @@ pub fn spawn_or_claim_tab_webview(
     if let Ok(mut rev) = state.webview_label_to_tab.lock() {
         rev.insert(lbl.clone(), tab_id.to_string());
     }
+    invalidate_webview_geometry_cache(state, &lbl);
     update_hot_meta_for_tab(state, &lbl, tab_id, target_url);
     record_last_requested_url(state, tab_id, target_url);
 
-    spawn_raw_webview(app, &lbl, bounds, is_private, pdir, Some(target_url.to_string()))?;
+    spawn_raw_webview(
+        app,
+        &lbl,
+        bounds,
+        is_private,
+        pdir,
+        Some(target_url.to_string()),
+        false,
+    )?;
 
     if !is_private {
         schedule_pool_replenish(app);

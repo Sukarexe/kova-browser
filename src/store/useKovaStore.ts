@@ -511,6 +511,21 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     );
 
     unlisteners.push(
+      await listen<{ tabs: TabRecord[]; activeTabId: string | null }>("tabs-state-sync", (e) => {
+        set({
+          tabs: e.payload.tabs,
+          activeTabId: e.payload.activeTabId,
+          findResult: null,
+          overflowOpen: false,
+          shieldOpen: false,
+          downloadsOpen: false,
+          notesOpen: false,
+          tabContextMenu: null,
+        });
+      })
+    );
+
+    unlisteners.push(
       await listen<DownloadItem>("download-updated", (e) => {
         const item = e.payload;
         set((state) => {
@@ -680,13 +695,25 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         groupId,
         workspaceId: wsId,
       });
-      set((state) => ({
-        tabs: [...state.tabs, tab],
-        activeTabId: tab.id,
-      }));
-      if (url === "kova://start") {
-        set((state) => ({ omniboxFocusTrigger: state.omniboxFocusTrigger + 1 }));
-      }
+      set((state) => {
+        const exists = state.tabs.some((t) => t.id === tab.id);
+        return {
+          tabs: exists
+            ? state.tabs.map((t) => (t.id === tab.id ? tab : t))
+            : [...state.tabs, tab],
+          activeTabId: tab.id,
+          findResult: null,
+          overflowOpen: false,
+          shieldOpen: false,
+          downloadsOpen: false,
+          notesOpen: false,
+          tabContextMenu: null,
+          ...(url === "kova://start"
+            ? { omniboxFocusTrigger: state.omniboxFocusTrigger + 1 }
+            : {}),
+        };
+      });
+      invoke("clear_all_overlays").catch(() => {});
     } catch (err) {
       get().showToast(`Could not open tab: ${String(err)}`, "error");
     }
@@ -714,7 +741,16 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
 
   activateTab: async (tabId) => {
     // Iron Law #5: Clicking an inactive tab NEVER focuses the omnibox
-    set({ activeTabId: tabId, findResult: null });
+    set({
+      activeTabId: tabId,
+      findResult: null,
+      overflowOpen: false,
+      shieldOpen: false,
+      downloadsOpen: false,
+      notesOpen: false,
+      tabContextMenu: null,
+    });
+    invoke("clear_all_overlays").catch(() => {});
     await invoke("activate_tab", { tabId }).catch(() => {});
   },
 

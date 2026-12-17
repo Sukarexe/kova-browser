@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,17 @@ use crate::models::{
 use crate::window_win32;
 
 pub type WebViewHotMeta = Arc<RwLock<(String, String, Arc<AtomicU64>)>>;
+
+#[cfg(target_os = "windows")]
+pub struct LiveDownloadOp(
+    pub webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
+);
+
+#[cfg(target_os = "windows")]
+unsafe impl Send for LiveDownloadOp {}
+
+#[cfg(target_os = "windows")]
+unsafe impl Sync for LiveDownloadOp {}
 
 pub struct AppState {
     pub db: Arc<Mutex<Database>>,
@@ -31,6 +42,7 @@ pub struct AppState {
     pub webview_bounds_cache: Arc<Mutex<HashMap<String, (f64, f64, f64, f64)>>>,
     pub webview_visibility_cache: Arc<Mutex<HashMap<String, bool>>>,
     pub prewarmed_labels: Arc<Mutex<VecDeque<String>>>,
+    pub prewarming_in_flight: Arc<AtomicUsize>,
     pub webview_tokens: Arc<Mutex<HashMap<String, Vec<i64>>>>,
     pub cached_userscripts: Arc<RwLock<Vec<UserscriptItem>>>,
     pub cached_extensions: Arc<RwLock<Vec<ExtensionItem>>>,
@@ -52,6 +64,8 @@ pub struct AppState {
     pub hibernation_minutes: Arc<Mutex<u64>>,
     pub pending_launch_urls: Arc<Mutex<Vec<String>>>,
     pub active_downloads: Arc<Mutex<HashMap<String, DownloadItem>>>,
+    #[cfg(target_os = "windows")]
+    pub live_download_ops: Arc<Mutex<HashMap<String, LiveDownloadOp>>>,
     pub agent_bridge_token: Arc<Mutex<String>>,
     pub agent_bridge_status: Arc<Mutex<AgentBridgeStatus>>,
     pub pending_ai_confirmations: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
@@ -177,6 +191,7 @@ impl AppState {
             webview_bounds_cache: Arc::new(Mutex::new(HashMap::new())),
             webview_visibility_cache: Arc::new(Mutex::new(HashMap::new())),
             prewarmed_labels: Arc::new(Mutex::new(VecDeque::with_capacity(2))),
+            prewarming_in_flight: Arc::new(AtomicUsize::new(0)),
             webview_tokens: Arc::new(Mutex::new(HashMap::new())),
             cached_userscripts: Arc::new(RwLock::new(initial_userscripts)),
             cached_extensions: Arc::new(RwLock::new(initial_extensions)),
@@ -204,6 +219,8 @@ impl AppState {
             hibernation_minutes: Arc::new(Mutex::new(hibernation_minutes)),
             pending_launch_urls: Arc::new(Mutex::new(Vec::new())),
             active_downloads: Arc::new(Mutex::new(HashMap::new())),
+            #[cfg(target_os = "windows")]
+            live_download_ops: Arc::new(Mutex::new(HashMap::new())),
             agent_bridge_token: Arc::new(Mutex::new(String::new())),
             agent_bridge_status: Arc::new(Mutex::new(initial_bridge_status)),
             pending_ai_confirmations: Arc::new(Mutex::new(HashMap::new())),

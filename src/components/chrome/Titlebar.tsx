@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   ChevronLeft,
   ChevronRight,
+  Download,
   MoreHorizontal,
   PanelLeft,
   RotateCw,
@@ -37,6 +38,15 @@ export const Titlebar: React.FC = () => {
   const setOverflowOpen = useKovaStore((s) => s.setOverflowOpen);
   const overflowOpen = useKovaStore((s) => s.overflowOpen);
   const shieldOpen = useKovaStore((s) => s.shieldOpen);
+  const downloads = useKovaStore((s) => s.downloads);
+  const downloadsOpen = useKovaStore((s) => s.downloadsOpen);
+  const setDownloadsOpen = useKovaStore((s) => s.setDownloadsOpen);
+
+  const activeDownloads = downloads.filter(
+    (d) => d.status === "in_progress" || d.status === "downloading"
+  );
+  const hasCompletedDownload =
+    activeDownloads.length === 0 && downloads.some((d) => d.status === "completed");
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
@@ -102,6 +112,33 @@ export const Titlebar: React.FC = () => {
         )}
         <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.8} />
         <span className="hidden sm:inline">Jarvis</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setDownloadsOpen(!downloadsOpen)}
+        title="Downloads (Ctrl+J)"
+        aria-label="Downloads"
+        className={`relative w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+          downloadsOpen
+            ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
+            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        }`}
+      >
+        <Download
+          className={`w-3.5 h-3.5 ${
+            activeDownloads.length > 0 ? "text-[var(--accent)] animate-pulse" : ""
+          }`}
+          strokeWidth={1.7}
+        />
+        {activeDownloads.length > 0 && (
+          <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--accent)] text-white text-[9px] font-mono flex items-center justify-center">
+            {activeDownloads.length}
+          </span>
+        )}
+        {hasCompletedDownload && (
+          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--shield-green)]" />
+        )}
       </button>
 
       <button
