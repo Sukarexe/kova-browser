@@ -52,7 +52,7 @@ export const OverflowMenu: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-2 top-[40px] z-[999] w-[256px] rounded-xl bg-[var(--bg-popover)] border border-[var(--border-popover)] p-1.5"
+        className="absolute right-2 top-[42px] z-[999] w-[256px] rounded-xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-1.5"
       >
         <button
           type="button"

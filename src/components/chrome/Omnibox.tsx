@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Globe, Lock, Search, Star, Bookmark } from "lucide-react";
+import { Bookmark, CornerDownLeft, Globe, Lock, Search, Star } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
 import type { OmniboxSuggestion } from "../../types/kova";
 
@@ -24,7 +24,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
   const tabs = useKovaStore((s) => s.tabs);
   const bookmarks = useKovaStore((s) => s.bookmarks);
   const omniboxFocusTrigger = useKovaStore((s) => s.omniboxFocusTrigger);
-  const navigateTab = useKovaStore((s) => s.navigateTab);
+  const navigateActive = useKovaStore((s) => s.navigateActive);
   const toggleCurrentBookmark = useKovaStore((s) => s.toggleCurrentBookmark);
   const setOmniboxDropdownOpen = useKovaStore((s) => s.setOmniboxDropdownOpen);
 
@@ -38,12 +38,20 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
   const [suggestions, setSuggestions] = useState<OmniboxSuggestion[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
+  const blurTimerRef = useRef<number | null>(null);
+  const submittingRef = useRef(false);
 
   const dropdownOpen = focused && suggestions.length > 0;
   useEffect(() => {
     setOmniboxDropdownOpen(dropdownOpen);
     return () => setOmniboxDropdownOpen(false);
   }, [dropdownOpen, setOmniboxDropdownOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current !== null) clearTimeout(blurTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!focused) {
@@ -55,6 +63,10 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
 
   useEffect(() => {
     if (omniboxFocusTrigger === 0) return;
+    if (blurTimerRef.current !== null) {
+      clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
     setFocused(true);
     setValue(formatDisplayUrl(activeTab?.url ?? ""));
     requestAnimationFrame(() => {
@@ -89,11 +101,29 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
   const isHttps = Boolean(activeTab?.url?.startsWith("https://"));
 
   const commitNavigation = (target: string) => {
-    if (!activeTabId) return;
+    const cleaned = target.trim();
+    if (!cleaned) return;
+    submittingRef.current = true;
+    if (blurTimerRef.current !== null) {
+      clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
     setFocused(false);
     setSuggestions([]);
+    setSelectedIndex(-1);
+    setOmniboxDropdownOpen(false);
     inputRef.current?.blur();
-    navigateTab(activeTabId, target);
+    Promise.resolve(navigateActive(cleaned)).finally(() => {
+      submittingRef.current = false;
+    });
+  };
+
+  const submitCurrent = () => {
+    if (selectedIndex >= 0 && suggestions[selectedIndex]) {
+      commitNavigation(suggestions[selectedIndex].url);
+    } else {
+      commitNavigation(value);
+    }
   };
 
   return (
@@ -101,17 +131,25 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
       data-no-drag="true"
       onMouseDown={(e) => e.stopPropagation()}
       className={`relative flex items-center flex-1 min-w-[180px] ${
-        compact ? "h-[28px] max-w-[440px]" : "h-[28px] max-w-[660px] mx-auto"
+        compact ? "h-[28px] max-w-[440px]" : "h-[29px] max-w-[660px] mx-auto"
       }`}
     >
-      <div
-        className={`flex items-center w-full h-full rounded-[9px] px-2.5 gap-2 border transition-colors ${
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submitCurrent();
+        }}
+        className={`flex items-center w-full h-full rounded-[10px] px-2.5 gap-2 border kova-micro ${
           focused
             ? "bg-[var(--bg-surface)] border-[var(--border-focus)]"
             : "bg-[var(--bg-input)] border-[var(--border-hairline)] hover:border-[var(--border-strong)]"
         }`}
         onClick={() => {
           if (!focused) {
+            if (blurTimerRef.current !== null) {
+              clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = null;
+            }
             setFocused(true);
             setValue(formatDisplayUrl(activeTab?.url ?? ""));
             requestAnimationFrame(() => {
@@ -123,9 +161,9 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
       >
         <span className="shrink-0 text-[var(--text-secondary)]">
           {isHttps ? (
-            <Lock className="w-3 h-3 text-[var(--text-secondary)]" strokeWidth={1.7} />
+            <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.65} />
           ) : (
-            <Search className="w-3 h-3" strokeWidth={1.7} />
+            <Search className="w-3.5 h-3.5" strokeWidth={1.65} />
           )}
         </span>
 
@@ -135,11 +173,20 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
             type="text"
             value={value}
             onChange={(e) => setValue(e.target.value)}
+            onFocus={() => {
+              if (blurTimerRef.current !== null) {
+                clearTimeout(blurTimerRef.current);
+                blurTimerRef.current = null;
+              }
+            }}
             onBlur={() => {
-              setTimeout(() => {
-                setFocused(false);
-                setSuggestions([]);
-              }, 140);
+              if (submittingRef.current) return;
+              blurTimerRef.current = window.setTimeout(() => {
+                if (!submittingRef.current) {
+                  setFocused(false);
+                  setSuggestions([]);
+                }
+              }, 160);
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -153,17 +200,17 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setSelectedIndex((idx) => Math.max(-1, idx - 1));
-              } else if (e.key === "Enter") {
+              } else if (
+                e.key === "Enter" ||
+                e.code === "Enter" ||
+                e.code === "NumpadEnter"
+              ) {
                 e.preventDefault();
-                if (selectedIndex >= 0 && suggestions[selectedIndex]) {
-                  commitNavigation(suggestions[selectedIndex].url);
-                } else {
-                  commitNavigation(value);
-                }
+                submitCurrent();
               }
             }}
             placeholder="Search or enter website URL"
-            className="w-full bg-transparent text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none font-mono"
+            className="w-full min-w-0 bg-transparent text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none font-mono"
             spellCheck={false}
           />
         ) : (
@@ -178,7 +225,23 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
           </span>
         )}
 
-        {activeTab?.url && activeTab.url !== "kova://start" && (
+        {focused && (
+          <button
+            type="submit"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.stopPropagation();
+              submitCurrent();
+            }}
+            title="Go / Search (Enter)"
+            aria-label="Go"
+            className="shrink-0 w-5 h-5 rounded-md bg-[var(--bg-hover)] hover:bg-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+          >
+            <CornerDownLeft className="w-3 h-3" strokeWidth={1.8} />
+          </button>
+        )}
+
+        {!focused && activeTab?.url && activeTab.url !== "kova://start" && (
           <button
             type="button"
             onClick={(e) => {
@@ -195,12 +258,12 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
             )}
           </button>
         )}
-      </div>
+      </form>
 
       {dropdownOpen && (
         <div
           style={{ boxShadow: "var(--shadow-popover)" }}
-          className="absolute left-0 right-0 top-[34px] z-[999] rounded-xl bg-[var(--bg-popover)] border border-[var(--border-popover)] overflow-hidden py-1"
+          className="absolute left-0 right-0 top-[35px] z-[999] rounded-xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] overflow-hidden py-1"
         >
           {suggestions.map((item, idx) => (
             <button
@@ -210,7 +273,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
                 e.preventDefault();
                 commitNavigation(item.url);
               }}
-              className={`w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+              className={`w-full px-3 py-2 flex items-center gap-2.5 text-left kova-micro cursor-pointer ${
                 idx === selectedIndex ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]/70"
               }`}
             >
@@ -223,9 +286,6 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
                   {item.url}
                 </div>
               </div>
-              <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-hover)] text-[var(--text-secondary)]">
-                {item.kind === "search_engine" ? "Search" : item.kind}
-              </span>
             </button>
           ))}
         </div>

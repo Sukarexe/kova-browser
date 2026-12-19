@@ -39,8 +39,9 @@ const TabItem = React.memo<TabItemProps>(
           onContextMenu(tab.id, e.clientX, e.clientY);
         }}
         title={tab.title || tab.url}
-        className={`group relative flex items-center gap-1.5 h-[28px] rounded-[10px] px-2.5 text-[12px] cursor-pointer shrink-0 ${
-          tab.isPinned ? "w-[36px] justify-center px-1.5" : compact ? "min-w-[110px] max-w-[180px]" : "min-w-[130px] max-w-[210px]"
+        style={isActive ? { boxShadow: "var(--shadow-tab)" } : undefined}
+        className={`group relative flex items-center gap-2 h-[30px] rounded-[10px] px-2.5 text-[12px] kova-micro cursor-pointer shrink-0 ${
+          tab.isPinned ? "w-[36px] justify-center px-1.5" : compact ? "min-w-[110px] max-w-[180px]" : "min-w-[132px] max-w-[216px]"
         } ${
           isActive
             ? "bg-[var(--bg-tab-active)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
@@ -104,7 +105,9 @@ const TabItem = React.memo<TabItemProps>(
               onClose(tab.id);
             }}
             title="Close Tab (Ctrl+W)"
-            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-opacity shrink-0 cursor-pointer"
+            className={`${
+              isActive ? "opacity-70 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
+            } p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] kova-micro shrink-0 cursor-pointer`}
           >
             <X className="w-3 h-3" strokeWidth={1.7} />
           </button>
@@ -144,7 +147,7 @@ export const TabStrip: React.FC<{ compact?: boolean }> = ({ compact = false }) =
         onMouseDown={(e) => e.stopPropagation()}
         onClick={() => createTab("kova://start")}
         title="New Tab (Ctrl+T)"
-        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors shrink-0 cursor-pointer"
+        className="w-7 h-7 rounded-[9px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] kova-micro shrink-0 cursor-pointer"
       >
         <Plus className="w-3.5 h-3.5" strokeWidth={1.8} />
       </button>

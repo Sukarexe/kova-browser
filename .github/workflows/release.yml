@@ -55,6 +55,11 @@ jobs:
           $cargoRaw = [regex]::Replace($cargoRaw, '(?m)^version\s*=\s*"[^"]+"', "version = `"$ver`"", 1)
           [System.IO.File]::WriteAllText($cargoPath, $cargoRaw, $utf8NoBom)
 
+          Write-Host "Verified synced version lines:"
+          Select-String -Path "package.json" -Pattern '"version"' | Select-Object -First 1 | ForEach-Object { Write-Host "  package.json:$($_.LineNumber): $($_.Line.Trim())" }
+          Select-String -Path "src-tauri/tauri.conf.json" -Pattern '"version"' | Select-Object -First 1 | ForEach-Object { Write-Host "  tauri.conf.json:$($_.LineNumber): $($_.Line.Trim())" }
+          Select-String -Path "src-tauri/Cargo.toml" -Pattern '^version\s*=' | Select-Object -First 1 | ForEach-Object { Write-Host "  Cargo.toml:$($_.LineNumber): $($_.Line.Trim())" }
+
       - name: Run Rust unit tests & TypeScript build check
         run: |
           cargo test --manifest-path src-tauri/Cargo.toml

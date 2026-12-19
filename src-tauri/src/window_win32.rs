@@ -180,7 +180,7 @@ pub fn apply_window_surface(window: &Window, is_dark: bool, surface_mode: &str) 
         let _ = window_vibrancy::clear_mica(window);
 
         if surface_mode != "glass" {
-            // Solid 100% Opaque Graphite (#0e0f12) or Porcelain (#f2f3f6)
+            // Solid 100% Opaque Graphite (#0d0e11) or Porcelain (#f2f3f6)
             unsafe {
                 if build >= 22621 {
                     let backdrop_none: u32 = 1; // DWMSBT_NONE
@@ -194,7 +194,7 @@ pub fn apply_window_surface(window: &Window, is_dark: bool, surface_mode: &str) 
                 set_win10_accent(hwnd, ACCENT_DISABLED, 0);
             }
             let bg = if is_dark {
-                Color(14, 15, 18, 255)
+                Color(13, 14, 17, 255)
             } else {
                 Color(242, 243, 246, 255)
             };

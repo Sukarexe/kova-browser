@@ -1685,6 +1685,26 @@ fn attach_native_webview2_hooks(
                     let _ = core.Navigate(&HSTRING::from(target.as_str()));
                 }
             }
+            if !is_prewarmed {
+                if let Some(state) = app_for_com.try_state::<AppState>() {
+                    let is_active = resolve_tab_id_for_wv(&state, &wv_label_for_com)
+                        .and_then(|tid| {
+                            state
+                                .active_tab_id
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.clone())
+                                .map(|a| a == tid)
+                        })
+                        .unwrap_or(false);
+                    if is_active && !state.is_overlay_active() {
+                        unsafe {
+                            let _ = controller.SetIsVisible(true);
+                            let _ = controller.NotifyParentWindowPositionChanged();
+                        }
+                    }
+                }
+            }
         }
     });
 }
@@ -2136,7 +2156,11 @@ pub fn spawn_or_claim_tab_webview(
         }
         record_last_requested_url(state, tab_id, target_url);
         let parsed = Url::parse(target_url).map_err(|e| e.to_string())?;
-        return wv.navigate(parsed).map_err(|e| e.to_string());
+        if wv.navigate(parsed).is_ok() {
+            return Ok(());
+        }
+        // Stale or dead webview handle: tear down and recreate cleanly below
+        let _ = close_tab_webview(app, state, tab_id);
     }
 
     let _ = Url::parse(target_url).map_err(|e| format!("Invalid URL '{target_url}': {e}"))?;
@@ -2163,9 +2187,11 @@ pub fn spawn_or_claim_tab_webview(
             record_last_requested_url(state, tab_id, target_url);
             if let Some(wv) = app.get_webview(&warm_lbl) {
                 let parsed = Url::parse(target_url).map_err(|e| e.to_string())?;
-                wv.navigate(parsed).map_err(|e| e.to_string())?;
-                schedule_pool_replenish(app);
-                return Ok(());
+                if wv.navigate(parsed).is_ok() {
+                    schedule_pool_replenish(app);
+                    return Ok(());
+                }
+                let _ = close_tab_webview(app, state, tab_id);
             }
         }
     }

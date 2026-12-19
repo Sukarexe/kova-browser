@@ -49,7 +49,7 @@ export const ShieldPopover: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-12 top-[40px] z-[999] w-[328px] rounded-2xl bg-[var(--bg-popover)] border border-[var(--border-popover)] p-4"
+        className="absolute right-12 top-[42px] z-[999] w-[328px] rounded-2xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-4"
       >
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">

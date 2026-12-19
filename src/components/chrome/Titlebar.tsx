@@ -62,7 +62,7 @@ export const Titlebar: React.FC = () => {
   };
 
   const navBtnCls =
-    "w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer shrink-0";
+    "w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:pointer-events-none kova-micro cursor-pointer shrink-0";
 
   const rightActionStrip = (
     <div
@@ -77,17 +77,17 @@ export const Titlebar: React.FC = () => {
         type="button"
         onClick={() => setShieldOpen(!shieldOpen)}
         title="Kova Shield — Custom Rust AdBlocker"
-        className={`h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+        className={`h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium kova-micro cursor-pointer ${
           shield.globalEnabled
-            ? "bg-[var(--bg-elevated)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            ? "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
             : "bg-[var(--bg-hover)] border-[var(--border-hairline)] text-[var(--text-muted)]"
         }`}
       >
         <Shield
-          className={`w-3.5 h-3.5 ${
+          className={`w-4 h-4 ${
             shield.globalEnabled ? "text-[var(--text-secondary)]" : "text-[var(--text-muted)]"
           }`}
-          strokeWidth={1.7}
+          strokeWidth={1.65}
         />
         <span className="kova-num font-mono text-[11px] text-[var(--text-secondary)]">
           {(activeTab?.blockedCount ?? 0) > 0
@@ -101,7 +101,7 @@ export const Titlebar: React.FC = () => {
         type="button"
         onClick={() => setAiPanelOpen(!aiPanelOpen)}
         title="Kova AI — Jarvis Assistant (Ctrl+Shift+A · Alt+Space)"
-        className={`relative h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+        className={`relative h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium kova-micro cursor-pointer ${
           aiPanelOpen || voiceState !== "IDLE"
             ? "bg-[var(--bg-tab-active)] border-[var(--border-focus)] text-[var(--text-primary)]"
             : "bg-transparent border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -110,7 +110,7 @@ export const Titlebar: React.FC = () => {
         {voiceState === "LISTENING" && (
           <span className="absolute inset-0 rounded-full border border-[var(--border-focus)] kova-orb-pulse pointer-events-none" />
         )}
-        <Sparkles className="w-3.5 h-3.5" strokeWidth={1.7} />
+        <Sparkles className="w-4 h-4" strokeWidth={1.65} />
         <span className="hidden sm:inline">Jarvis</span>
       </button>
 
@@ -119,25 +119,25 @@ export const Titlebar: React.FC = () => {
         onClick={() => setDownloadsOpen(!downloadsOpen)}
         title="Downloads (Ctrl+J)"
         aria-label="Downloads"
-        className={`relative w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+        className={`relative w-7 h-7 rounded-lg flex items-center justify-center kova-micro cursor-pointer ${
           downloadsOpen
             ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
             : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
         }`}
       >
         <Download
-          className={`w-3.5 h-3.5 ${
-            activeDownloads.length > 0 ? "text-[var(--accent)] animate-pulse" : ""
+          className={`w-4 h-4 ${
+            activeDownloads.length > 0 ? "text-[var(--text-primary)] animate-pulse" : ""
           }`}
-          strokeWidth={1.7}
+          strokeWidth={1.65}
         />
         {activeDownloads.length > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--accent)] text-white text-[9px] font-mono flex items-center justify-center">
+          <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--text-primary)] text-[var(--bg-chrome)] text-[9px] font-mono flex items-center justify-center">
             {activeDownloads.length}
           </span>
         )}
         {hasCompletedDownload && (
-          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--shield-green)]" />
+          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--text-secondary)]" />
         )}
       </button>
 
@@ -146,9 +146,9 @@ export const Titlebar: React.FC = () => {
         onClick={() => setOverflowOpen(!overflowOpen)}
         title="More Tools & Settings"
         aria-label="Menu"
-        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] kova-micro cursor-pointer"
       >
-        <MoreHorizontal className="w-4 h-4" strokeWidth={1.7} />
+        <MoreHorizontal className="w-4 h-4" strokeWidth={1.65} />
       </button>
     </div>
   );
@@ -166,7 +166,7 @@ export const Titlebar: React.FC = () => {
           title="Toggle Sidebar (Ctrl+B)"
           className={navBtnCls}
         >
-          <PanelLeft className="w-3.5 h-3.5" strokeWidth={1.7} />
+          <PanelLeft className="w-4 h-4" strokeWidth={1.65} />
         </button>
       )}
       <button
@@ -176,7 +176,7 @@ export const Titlebar: React.FC = () => {
         title="Back (Alt+Left)"
         className={navBtnCls}
       >
-        <ChevronLeft className="w-4 h-4" strokeWidth={1.7} />
+        <ChevronLeft className="w-4 h-4" strokeWidth={1.65} />
       </button>
       <button
         type="button"
@@ -185,7 +185,7 @@ export const Titlebar: React.FC = () => {
         title="Forward (Alt+Right)"
         className={navBtnCls}
       >
-        <ChevronRight className="w-4 h-4" strokeWidth={1.7} />
+        <ChevronRight className="w-4 h-4" strokeWidth={1.65} />
       </button>
       <button
         type="button"
@@ -194,9 +194,9 @@ export const Titlebar: React.FC = () => {
         className={navBtnCls}
       >
         {activeTab?.isLoading ? (
-          <X className="w-3.5 h-3.5" strokeWidth={1.7} />
+          <X className="w-4 h-4" strokeWidth={1.65} />
         ) : (
-          <RotateCw className="w-3.5 h-3.5" strokeWidth={1.7} />
+          <RotateCw className="w-4 h-4" strokeWidth={1.65} />
         )}
       </button>
     </div>
@@ -209,12 +209,12 @@ export const Titlebar: React.FC = () => {
         style={{ backgroundColor: "var(--chrome-bg-effective)" }}
         className="relative z-[900] w-full select-none border-b border-[var(--border-hairline)] shrink-0"
       >
-        {/* Row 1: 36px Tab Strip + Window Controls */}
+        {/* Row 1: 38px Tab Strip + Window Controls */}
         <div
           data-tauri-drag-region
           onMouseDown={handleDragMouseDown}
           onDoubleClick={handleDoubleClick}
-          className="h-[36px] flex items-center pl-2.5 gap-2"
+          className="h-[38px] flex items-center pl-2.5 gap-2"
         >
           <div className="flex items-center gap-1.5 shrink-0 pr-1">
             <KovaLogo size={18} />

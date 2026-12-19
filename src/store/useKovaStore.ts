@@ -77,21 +77,25 @@ export const SEARCH_ENGINES: Record<
   },
 };
 
-export function buildNavigationUrl(raw: string, engine: SearchEngineId): string {
+export function resolveInputToUrl(raw: string, engine: SearchEngineId): string {
   const input = raw.trim();
   if (!input || input === "kova://start" || input === "about:home") return "kova://start";
-  if (/^(https?|file|kova|about|edge|data):\/\//i.test(input)) return input;
+  if (/^(https?|file|kova|edge):\/\//i.test(input) || /^about:/i.test(input)) return input;
   if (/^localhost(:\d+)?(\/|$)/i.test(input) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/|$)/.test(input)) {
     return `http://${input}`;
   }
   const hasSpaces = /\s/.test(input);
-  const looksLikeDomain = !hasSpaces && /^[^\s]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(input);
+  const looksLikeDomain =
+    !hasSpaces &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#].*)?$/i.test(input);
   if (looksLikeDomain) {
     return `https://${input}`;
   }
   const base = SEARCH_ENGINES[engine]?.template ?? SEARCH_ENGINES.google.template;
   return `${base}${encodeURIComponent(input)}`;
 }
+
+export const buildNavigationUrl = resolveInputToUrl;
 
 let activeRecorder: VoiceCaptureSession | null = null;
 let listenersInitialized = false;
@@ -172,6 +176,7 @@ interface KovaStore {
   reopenClosedTab: () => Promise<void>;
   activateTab: (tabId: string) => Promise<void>;
   navigateTab: (tabId: string, rawInput: string) => Promise<void>;
+  navigateActive: (rawInput: string) => Promise<void>;
   reloadTab: (tabId?: string) => Promise<void>;
   stopTab: (tabId?: string) => Promise<void>;
   goBack: (tabId?: string) => Promise<void>;
@@ -267,7 +272,7 @@ let toastTimer: number | null = null;
 
 export const useKovaStore = create<KovaStore>((set, get) => ({
   initialized: false,
-  appVersion: "2.0.3",
+  appVersion: "2.0.4",
   workspaces: [],
   activeWorkspaceId: "main",
   tabs: [],
@@ -390,7 +395,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         invoke<AiConfig>("get_ai_config"),
         invoke<PerformanceStats>("get_performance_stats"),
         invoke<string[]>("take_pending_launch_urls"),
-        getVersion().catch(() => "2.0.3"),
+        getVersion().catch(() => "2.0.4"),
       ]);
 
       const theme = (settings.theme === "light" ? "light" : "dark") as ThemeMode;
@@ -445,7 +450,11 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
           await get().createTab(u);
         }
       } else if (firstActive) {
-        await invoke("activate_tab", { tabId: firstActive }).catch(() => {});
+        await invoke("activate_tab", { tabId: firstActive }).catch((err) => {
+          console.error("[kova-boot] activate_tab failed:", err);
+        });
+      } else {
+        await get().createTab("kova://start");
       }
     } catch (err) {
       set({ initialized: true });
@@ -734,6 +743,11 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     try {
       const nextId = await invoke<string | null>("close_tab", { tabId });
       const tabs = await invoke<TabRecord[]>("get_tabs");
+      if (tabs.length === 0) {
+        set({ tabs: [], activeTabId: null });
+        await get().createTab("kova://start");
+        return;
+      }
       set({ tabs, activeTabId: nextId ?? tabs[0]?.id ?? null });
     } catch (err) {
       get().showToast(`Close tab error: ${String(err)}`, "error");
@@ -767,15 +781,36 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   },
 
   navigateTab: async (tabId, rawInput) => {
-    const url = buildNavigationUrl(rawInput, get().searchEngine);
+    const trimmed = rawInput.trim();
+    if (!trimmed) return;
+    const url = resolveInputToUrl(trimmed, get().searchEngine);
+    if (!tabId || !get().tabs.some((t) => t.id === tabId)) {
+      await get().createTab(url);
+      return;
+    }
     try {
       const updated = await invoke<TabRecord>("navigate_tab", { tabId, url });
       set((state) => ({
         tabs: state.tabs.map((t) => (t.id === tabId ? updated : t)),
+        activeTabId: tabId,
+        omniboxDropdownOpen: false,
       }));
     } catch (err) {
+      console.error("[kova-nav] Navigation failed:", { tabId, url, err });
       get().showToast(`Navigation failed: ${String(err)}`, "error");
     }
+  },
+
+  navigateActive: async (rawInput) => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return;
+    const activeId = get().activeTabId;
+    if (!activeId || !get().tabs.some((t) => t.id === activeId)) {
+      const url = resolveInputToUrl(trimmed, get().searchEngine);
+      await get().createTab(url);
+      return;
+    }
+    await get().navigateTab(activeId, trimmed);
   },
 
   reloadTab: async (tabId) => {

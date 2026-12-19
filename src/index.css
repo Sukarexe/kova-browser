@@ -34,6 +34,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.kova-micro {
+  transition-property: transform, opacity;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* Minimal Obsidian Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

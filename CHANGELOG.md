@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.0.4 — Universal Search/Enter Fix, AV Hygiene & Flagship UI Polish
+
+### Universal Search & Navigation Fixes
+- Fixed fresh-install empty-tab state where `db.rs` seeded 0 tabs and `activeTabId` started as `null`, causing `StartPage` and `Omnibox` submissions to return silently on new PCs. `AppState::new()`, `bootstrap()`, and `closeTab()` now guarantee a live `Start Page` tab always exists, and `navigateActive` creates a tab automatically if none is active.
+- Hardened `StartPage` and `Omnibox` with `<form onSubmit>`, `Enter` / `NumpadEnter` key handling, blur-race suppression, clickable `↵` submit buttons, and visible error logging/toasts instead of silent `.catch(() => {})`.
+- Replaced `buildNavigationUrl` with `resolveInputToUrl` supporting direct URLs, IPv4/`localhost`, English queries, and Arabic/Unicode queries across all search engines.
+- Hardened `spawn_or_claim_tab_webview` to recreate stale WebView2 handles if `navigate` fails and force `SetIsVisible(true)` + `NotifyParentWindowPositionChanged()` immediately after initial navigation.
+
+### Versioning & VirusTotal False-Positive Reduction
+- Bumped version to `2.0.4` across `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`, and added explicit Actions log verification in `.github/workflows/release.yml`.
+- Populated complete Windows publisher/copyright/description/category metadata and `downloadBootstrapper` WebView2 mode in `src-tauri/tauri.conf.json`.
+- Updated `[profile.release]` in `src-tauri/Cargo.toml` to `lto = "thin"`, `strip = "none"`, and default unwind tables to reduce unsigned AV heuristic false positives.
+
+### Flagship UI Polish
+- Elevated palette (`#0d0e11` canvas, `#14151a` chrome, `#191b22` elevated surfaces), `38px` tab bar with active top hairline highlight and visible close button, `16px` monochrome toolbar icons, Start Page search-engine dropdown pill with clickable `↵` button, `56×56` borderless favorites tiles, and translucent `#14151a/95` popovers.
+
 ## v2.0.3 — Black-Screen Fix, Auto-Versioning & Handcrafted UI
 
 ### Stability & WebView2 Rendering

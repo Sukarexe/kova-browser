@@ -1,24 +1,24 @@
-/* Kova Browser — Obsidian Graphite & Porcelain Design Tokens */
+/* Kova Browser v2.0.4 — Flagship Obsidian Graphite & Porcelain Design Tokens */
 :root,
 [data-theme="dark"] {
-  --bg-chrome: #0e0f12;
-  --bg-surface: #16171b;
-  --bg-hover: #1d1f25;
-  --bg-elevated: #141519;
-  --bg-input: #141519;
-  --bg-start: #0e0f12;
-  --bg-tab-active: #1a1c22;
-  --bg-popover: #141519;
-  --bg-tile: #17181d;
-  --bg-tile-hover: #20222a;
-  --border-hairline: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --bg-chrome: #14151a;
+  --bg-surface: #191b22;
+  --bg-hover: #20232b;
+  --bg-elevated: #14151a;
+  --bg-input: #16171d;
+  --bg-start: #0d0e11;
+  --bg-tab-active: #1b1d24;
+  --bg-popover: rgba(20, 21, 26, 0.95);
+  --bg-tile: #16181e;
+  --bg-tile-hover: #1f222b;
+  --border-hairline: rgba(255, 255, 255, 0.065);
+  --border-strong: rgba(255, 255, 255, 0.13);
   --border-focus: rgba(255, 255, 255, 0.22);
   --border-popover: rgba(255, 255, 255, 0.09);
-  --text-primary: #eceef2;
-  --text-secondary: #848a96;
-  --text-tile-label: #9ba1ac;
-  --text-muted: #565b66;
+  --text-primary: #f0f2f5;
+  --text-secondary: #969ca8;
+  --text-tile-label: #a3a9b5;
+  --text-muted: #5e6470;
   --accent: #3b82f6;
   --accent-hover: #60a5fa;
   --accent-soft: rgba(255, 255, 255, 0.07);
@@ -27,23 +27,23 @@
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.15);
   --warning: #f59e0b;
-  --shadow-popover: 0 20px 50px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.09);
-  --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --shadow-tab: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 [data-theme="light"] {
-  --bg-chrome: #f2f3f6;
+  --bg-chrome: #f0f1f4;
   --bg-surface: #ffffff;
-  --bg-hover: #e7e9ef;
+  --bg-hover: #e5e7ed;
   --bg-elevated: #ffffff;
-  --bg-input: #e9ecf1;
-  --bg-start: #f5f6f9;
+  --bg-input: #e7e9ef;
+  --bg-start: #f5f6f8;
   --bg-tab-active: #ffffff;
-  --bg-popover: #ffffff;
+  --bg-popover: rgba(255, 255, 255, 0.96);
   --bg-tile: #ffffff;
-  --bg-tile-hover: #edeff4;
-  --border-hairline: rgba(0, 0, 0, 0.085);
-  --border-strong: rgba(0, 0, 0, 0.16);
+  --bg-tile-hover: #eceef3;
+  --border-hairline: rgba(0, 0, 0, 0.075);
+  --border-strong: rgba(0, 0, 0, 0.14);
   --border-focus: rgba(0, 0, 0, 0.24);
   --border-popover: rgba(0, 0, 0, 0.09);
   --text-primary: #111318;
@@ -52,31 +52,32 @@
   --text-muted: #8a909e;
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
-  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-soft: rgba(0, 0, 0, 0.06);
   --shield-green: #16a34a;
   --shield-soft: rgba(0, 0, 0, 0.04);
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.12);
   --warning: #d97706;
-  --shadow-popover: 0 18px 42px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.08);
-  --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-popover: 0 16px 38px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
-/* Solid (No Glass) Default — 100% Opaque Chrome with Zero Desktop Bleed-Through */
+/* Solid (No Glass) Default — Opaque Chrome with Zero Desktop Bleed-Through */
 [data-surface="solid"] {
   --chrome-bg-effective: var(--bg-chrome);
 }
 
-[data-surface="solid"] * {
+[data-surface="solid"] header,
+[data-surface="solid"] aside {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
 /* Optional Subtle Glass Mode */
 [data-surface="glass"][data-theme="dark"] {
-  --chrome-bg-effective: rgba(14, 15, 18, 0.86);
+  --chrome-bg-effective: rgba(20, 21, 26, 0.86);
 }
 
 [data-surface="glass"][data-theme="light"] {
-  --chrome-bg-effective: rgba(242, 243, 246, 0.88);
+  --chrome-bg-effective: rgba(240, 241, 244, 0.88);
 }

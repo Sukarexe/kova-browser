@@ -29,7 +29,7 @@ export const NotesPopover: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-8 top-[40px] z-[999] w-[350px] rounded-2xl bg-[var(--bg-popover)] border border-[var(--border-popover)] p-3.5"
+        className="absolute right-8 top-[42px] z-[999] w-[350px] rounded-2xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-4"
       >
         <div className="flex items-center gap-2 mb-3">
           <StickyNote className="w-4 h-4 text-[var(--accent)]" />

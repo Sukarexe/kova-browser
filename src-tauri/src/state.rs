@@ -159,7 +159,40 @@ impl AppState {
         let mut last_active = HashMap::new();
         let mut tab_counters = HashMap::new();
         let now = Instant::now();
-        for tab in db.get_all_tabs()? {
+        let mut loaded_tabs = db.get_all_tabs()?;
+        if !loaded_tabs.iter().any(|t| t.workspace_id == active_ws) {
+            let seed_tab = TabRecord {
+                id: uuid::Uuid::new_v4().to_string(),
+                workspace_id: active_ws.clone(),
+                group_id: None,
+                url: "kova://start".to_string(),
+                title: "Start Page".to_string(),
+                favicon: None,
+                is_pinned: false,
+                is_private: false,
+                is_muted: false,
+                is_loading: false,
+                can_go_back: false,
+                can_go_forward: false,
+                is_secure: true,
+                theme_color: None,
+                zoom_level: 1.0,
+                position: 0,
+                last_accessed: chrono::Utc::now().timestamp(),
+                is_sleeping: false,
+                is_playing_audio: false,
+                blocked_count: 0,
+            };
+            let _ = db.upsert_tab(&seed_tab);
+            loaded_tabs.push(seed_tab);
+        }
+        let initial_active_tab_id = loaded_tabs
+            .iter()
+            .filter(|t| t.workspace_id == active_ws)
+            .min_by_key(|t| t.position)
+            .map(|t| t.id.clone())
+            .or_else(|| loaded_tabs.first().map(|t| t.id.clone()));
+        for tab in loaded_tabs {
             if tab.url.starts_with("http://") || tab.url.starts_with("https://") {
                 initial_last_req.insert(tab.id.clone(), tab.url.clone());
             }
@@ -200,7 +233,7 @@ impl AppState {
             tab_history: Arc::new(Mutex::new(HashMap::new())),
             tab_last_active: Arc::new(Mutex::new(last_active)),
             closed_tabs: Arc::new(Mutex::new(Vec::new())),
-            active_tab_id: Arc::new(Mutex::new(None)),
+            active_tab_id: Arc::new(Mutex::new(initial_active_tab_id)),
             active_workspace_id: Arc::new(Mutex::new(active_ws)),
             overlay_visible: Arc::new(AtomicBool::new(false)),
             viewport: Arc::new(Mutex::new(ViewportBounds::default())),
@@ -278,7 +311,7 @@ impl AppState {
         };
         let base = match mode {
             "compact" | "vertical" => 38.0,
-            _ => 74.0,
+            _ => 76.0,
         };
         let find_h = if find_open { 36.0 } else { 0.0 };
         let split_h = if split_open { 28.0 } else { 0.0 };

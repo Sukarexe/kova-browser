@@ -587,6 +587,10 @@ pub async fn navigate_tab(
         (tab.is_private, tab.clone())
     };
 
+    {
+        let mut active = state.active_tab_id.lock().map_err(|e| e.to_string())?;
+        *active = Some(tab_id.clone());
+    }
     state.set_overlay_active(false);
     state.enqueue_db_write(DbWriteOp::UpsertTab(updated_tab.clone()));
 
@@ -610,6 +614,14 @@ pub async fn navigate_tab(
             &bounds,
             is_private,
         )?;
+        if let Some(lbl) = state
+            .tab_webview_labels
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&tab_id).cloned())
+        {
+            webview_manager::invalidate_webview_geometry_cache(&state, &lbl);
+        }
     }
 
     sync_active_webview_visibility(&app, &state)?;
