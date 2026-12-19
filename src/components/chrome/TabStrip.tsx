@@ -1,5 +1,5 @@
-import React from "react";
-import { Globe, Lock, Moon, Plus, Volume2, VolumeX, X } from "lucide-react";
+import React, { useRef } from "react";
+import { Globe, Lock, Plus, Volume2, VolumeX, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
 import type { TabRecord } from "../../types/kova";
 
@@ -38,45 +38,68 @@ const TabItem = React.memo<TabItemProps>(
           e.stopPropagation();
           onContextMenu(tab.id, e.clientX, e.clientY);
         }}
-        title={tab.title || tab.url}
-        style={isActive ? { boxShadow: "var(--shadow-tab)" } : undefined}
-        className={`group relative flex items-center gap-2 h-[30px] rounded-[10px] px-2.5 text-[12px] kova-micro cursor-pointer shrink-0 ${
-          tab.isPinned ? "w-[36px] justify-center px-1.5" : compact ? "min-w-[110px] max-w-[180px]" : "min-w-[132px] max-w-[216px]"
+        title={
+          tab.isSleeping
+            ? `${tab.title || tab.url} — Sleeping to save RAM`
+            : tab.title || tab.url
+        }
+        style={isActive && !compact ? { boxShadow: "var(--bevel-top)" } : undefined}
+        className={`group relative flex items-center gap-2 px-2.5 text-[12px] font-medium kova-micro cursor-pointer shrink-0 ${
+          tab.isPinned
+            ? "w-[36px] justify-center px-1.5"
+            : compact
+            ? "min-w-[108px] max-w-[180px]"
+            : "min-w-[132px] max-w-[216px]"
         } ${
           isActive
-            ? "bg-[var(--bg-tab-active)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
-            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/70 border border-transparent"
+            ? compact
+              ? "h-[28px] rounded-[8px] bg-[var(--bg-surface-elevated)] text-[var(--text-primary)]"
+              : "h-[30px] mt-[8px] rounded-t-[10px] rounded-b-none bg-[var(--bg-surface)] text-[var(--text-primary)]"
+            : compact
+            ? "h-[28px] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/[0.045]"
+            : "h-[28px] mt-[8px] mb-[2px] rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/[0.045]"
         }`}
       >
+        {/* Top Accent Micro-Notch on Active Tab */}
+        {isActive && !compact && (
+          <span
+            style={{ backgroundColor: "var(--accent)" }}
+            className="absolute top-0 left-1/2 -translate-x-1/2 w-[20px] h-[2px] rounded-b-[2px]"
+          />
+        )}
+
         {tab.isLoading ? (
-          <span className="w-3 h-3 rounded-full border-2 border-[var(--text-secondary)] border-t-transparent animate-spin shrink-0" />
+          <span className="w-3 h-3 rounded-full border-[1.5px] border-[var(--text-secondary)] border-t-transparent animate-spin shrink-0" />
         ) : tab.isPrivate ? (
-          <Lock className="w-3 h-3 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.7} />
+          <Lock className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.65} />
         ) : tab.favicon ? (
           <img
             src={tab.favicon}
             alt=""
-            className={`w-3.5 h-3.5 rounded-sm shrink-0 object-contain ${
-              tab.isSleeping ? "opacity-45" : ""
+            className={`w-[14px] h-[14px] rounded-[3px] shrink-0 object-contain ${
+              tab.isSleeping ? "opacity-65" : ""
             }`}
           />
         ) : (
           <Globe
-            className={`w-3.5 h-3.5 shrink-0 ${
-              isStart ? "text-[var(--text-secondary)]" : "text-[var(--text-secondary)]"
-            } ${tab.isSleeping ? "opacity-45" : ""}`}
+            className={`w-[14px] h-[14px] shrink-0 text-[var(--text-secondary)] ${
+              isStart ? "opacity-80" : "opacity-65"
+            } ${tab.isSleeping ? "opacity-50" : ""}`}
             strokeWidth={1.6}
           />
         )}
 
         {!tab.isPinned && (
-          <span className={`truncate flex-1 ${tab.isSleeping ? "opacity-55" : ""}`}>
+          <span className={`truncate flex-1 ${tab.isSleeping ? "opacity-65" : ""}`}>
             {tab.title || "New Tab"}
           </span>
         )}
 
         {tab.isSleeping && !tab.isPinned && (
-          <Moon className="w-2.5 h-2.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.7} />
+          <span
+            title="Sleeping to save RAM"
+            className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] shrink-0"
+          />
         )}
 
         {(tab.isPlayingAudio || tab.isMuted) && !tab.isPinned && (
@@ -87,7 +110,7 @@ const TabItem = React.memo<TabItemProps>(
               onToggleMute(tab.id);
             }}
             title={tab.isMuted ? "Unmute Tab" : "Mute Tab"}
-            className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--accent)] shrink-0 cursor-pointer"
+            className="w-[18px] h-[18px] rounded-full flex items-center justify-center hover:bg-white/[0.08] text-[var(--text-secondary)] shrink-0 cursor-pointer"
           >
             {tab.isMuted ? (
               <VolumeX className="w-3 h-3" strokeWidth={1.7} />
@@ -106,8 +129,8 @@ const TabItem = React.memo<TabItemProps>(
             }}
             title="Close Tab (Ctrl+W)"
             className={`${
-              isActive ? "opacity-70 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
-            } p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] kova-micro shrink-0 cursor-pointer`}
+              isActive ? "opacity-65 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
+            } w-[18px] h-[18px] rounded-full flex items-center justify-center hover:bg-white/[0.1] text-[var(--text-secondary)] hover:text-[var(--text-primary)] kova-micro shrink-0 cursor-pointer`}
           >
             <X className="w-3 h-3" strokeWidth={1.7} />
           </button>
@@ -125,9 +148,20 @@ export const TabStrip: React.FC<{ compact?: boolean }> = ({ compact = false }) =
   const createTab = useKovaStore((s) => s.createTab);
   const toggleMuteTab = useKovaStore((s) => s.toggleMuteTab);
   const setTabContextMenu = useKovaStore((s) => s.setTabContextMenu);
+  const railRef = useRef<HTMLDivElement>(null);
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const el = railRef.current;
+    if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    el.scrollLeft += e.deltaY;
+  };
 
   return (
-    <div className="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto no-scrollbar py-0.5">
+    <div
+      ref={railRef}
+      onWheel={handleWheel}
+      className="flex items-end gap-[3px] flex-1 min-w-0 h-full overflow-x-auto no-scrollbar"
+    >
       {tabs.map((tab) => (
         <TabItem
           key={tab.id}
@@ -147,9 +181,9 @@ export const TabStrip: React.FC<{ compact?: boolean }> = ({ compact = false }) =
         onMouseDown={(e) => e.stopPropagation()}
         onClick={() => createTab("kova://start")}
         title="New Tab (Ctrl+T)"
-        className="w-7 h-7 rounded-[9px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] kova-micro shrink-0 cursor-pointer"
+        className="w-7 h-7 mb-[5px] ml-0.5 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] kova-micro shrink-0 cursor-pointer"
       >
-        <Plus className="w-3.5 h-3.5" strokeWidth={1.8} />
+        <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
       </button>
     </div>
   );

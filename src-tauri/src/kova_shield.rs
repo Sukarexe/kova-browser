@@ -25,43 +25,6 @@ fn starts_with_ascii_ci(s: &str, prefix_lower: &str) -> bool {
 }
 
 #[inline]
-fn ends_with_ascii_ci(s: &str, suffix_lower: &str) -> bool {
-    let sb = s.as_bytes();
-    let pb = suffix_lower.as_bytes();
-    sb.len() >= pb.len() && sb[sb.len() - pb.len()..].eq_ignore_ascii_case(pb)
-}
-
-#[inline]
-fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
-    let hb = haystack.as_bytes();
-    let nb = needle_lower.as_bytes();
-    let nlen = nb.len();
-    if nlen == 0 {
-        return true;
-    }
-    if hb.len() < nlen {
-        return false;
-    }
-    let first_lo = nb[0];
-    let first_hi = first_lo.to_ascii_uppercase();
-    let last_lo = nb[nlen - 1];
-    let last_hi = last_lo.to_ascii_uppercase();
-    let limit = hb.len() - nlen;
-    for i in 0..=limit {
-        let b0 = hb[i];
-        if b0 == first_lo || b0 == first_hi {
-            let bl = hb[i + nlen - 1];
-            if (bl == last_lo || bl == last_hi)
-                && hb[i..i + nlen].eq_ignore_ascii_case(nb)
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-#[inline]
 fn matches_core_ad_path(pq: &str) -> bool {
     let hb = pq.as_bytes();
     let len = hb.len();
@@ -536,24 +499,81 @@ impl KovaShield {
         let ext = &url[dot..end];
         let eb = &bytes[dot..end];
         match ext_len {
-            3 => matches!(eb[1].to_ascii_lowercase(), b'7' | b'g' | b'x')
-                && (ext.eq_ignore_ascii_case(".7z")
-                    || ext.eq_ignore_ascii_case(".gz")
-                    || ext.eq_ignore_ascii_case(".xz")),
+            3 => match eb[1].to_ascii_lowercase() {
+                b'7' => ext.eq_ignore_ascii_case(".7z"),
+                b'g' => ext.eq_ignore_ascii_case(".gz"),
+                b'x' => ext.eq_ignore_ascii_case(".xz"),
+                _ => false,
+            },
             4 => match eb[1].to_ascii_lowercase() {
                 b'e' => ext.eq_ignore_ascii_case(".exe"),
-                b'm' => ext.eq_ignore_ascii_case(".msi") || ext.eq_ignore_ascii_case(".mp4"),
+                b'm' => {
+                    ext.eq_ignore_ascii_case(".msi")
+                        || ext.eq_ignore_ascii_case(".mp4")
+                        || ext.eq_ignore_ascii_case(".mkv")
+                        || ext.eq_ignore_ascii_case(".mov")
+                        || ext.eq_ignore_ascii_case(".mp3")
+                }
                 b'z' => ext.eq_ignore_ascii_case(".zip"),
                 b'r' => ext.eq_ignore_ascii_case(".rar"),
-                b'p' => ext.eq_ignore_ascii_case(".pdf") || ext.eq_ignore_ascii_case(".png"),
+                b't' => ext.eq_ignore_ascii_case(".tar"),
+                b'p' => {
+                    ext.eq_ignore_ascii_case(".pdf")
+                        || ext.eq_ignore_ascii_case(".png")
+                        || ext.eq_ignore_ascii_case(".pkg")
+                }
                 b'j' => ext.eq_ignore_ascii_case(".jpg"),
+                b'g' => ext.eq_ignore_ascii_case(".gif"),
+                b's' => ext.eq_ignore_ascii_case(".svg"),
+                b'w' => ext.eq_ignore_ascii_case(".wav"),
                 b'a' => ext.eq_ignore_ascii_case(".apk"),
                 b'i' => ext.eq_ignore_ascii_case(".iso"),
                 b'b' => ext.eq_ignore_ascii_case(".bin"),
                 b'd' => ext.eq_ignore_ascii_case(".dmg"),
                 _ => false,
             },
-            5 => ext.eq_ignore_ascii_case(".jpeg"),
+            5 => match eb[1].to_ascii_lowercase() {
+                b'j' => ext.eq_ignore_ascii_case(".jpeg"),
+                b'w' => ext.eq_ignore_ascii_case(".webm") || ext.eq_ignore_ascii_case(".webp"),
+                b'f' => ext.eq_ignore_ascii_case(".flac"),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    #[inline]
+    fn is_critical_allowlist_host(host: &str) -> bool {
+        match host.len() {
+            11 => matches!(host.as_bytes()[0], b'i' | b'I') && eq_ascii_ci(host, "i.ytimg.com"),
+            13 => matches!(host.as_bytes()[0], b'y' | b'Y') && eq_ascii_ci(host, "yt3.ggpht.com"),
+            14 => {
+                (matches!(host.as_bytes()[0], b'o' | b'O') && eq_ascii_ci(host, "ogs.google.com"))
+                    || (matches!(host.as_bytes()[0], b's' | b'S')
+                        && eq_ascii_ci(host, "ssl.gstatic.com"))
+            }
+            17 => {
+                matches!(host.as_bytes()[0], b'f' | b'F') && eq_ascii_ci(host, "fonts.gstatic.com")
+            }
+            19 => {
+                matches!(host.as_bytes()[0], b'a' | b'A')
+                    && eq_ascii_ci(host, "accounts.google.com")
+            }
+            20 => {
+                (matches!(host.as_bytes()[0], b'm' | b'M')
+                    && eq_ascii_ci(host, "myaccount.google.com"))
+                    || (matches!(host.as_bytes()[0], b'f' | b'F')
+                        && eq_ascii_ci(host, "fonts.googleapis.com"))
+            }
+            21 => {
+                matches!(host.as_bytes()[0], b'o' | b'O')
+                    && eq_ascii_ci(host, "oauth2.googleapis.com")
+            }
+            25 => {
+                matches!(host.as_bytes()[0], b'l' | b'L')
+                    && eq_ascii_ci(host, "lh3.googleusercontent.com")
+            }
+            11..=15 if eq_ascii_ci(host, "gstatic.com") => true,
             _ => false,
         }
     }
@@ -566,7 +586,13 @@ impl KovaShield {
         page_url_or_host: &str,
     ) -> Option<&'a str> {
         let ub = url.as_bytes();
-        if !self.global_enabled || (ub.len() >= 5 && ub[..5].eq_ignore_ascii_case(b"blob:")) {
+        if !self.global_enabled {
+            return None;
+        }
+        // Only inspect http:// and https:// (skips blob:, data:, file:, about:, javascript:, tauri:, asset:)
+        let is_http = (ub.len() >= 8 && ub[..8].eq_ignore_ascii_case(b"https://"))
+            || (ub.len() >= 7 && ub[..7].eq_ignore_ascii_case(b"http://"));
+        if !is_http {
             return None;
         }
         if !self.whitelist.is_empty()
@@ -578,13 +604,8 @@ impl KovaShield {
 
         let host = extract_host_slice(url)?;
 
-        // Never intercept Google Account / OAuth UI hosts (pre-filtered to 0 calls on unrelated hosts)
-        if matches!(host.len(), 14 | 19 | 20)
-            && matches!(host.as_bytes()[0], b'a' | b'm' | b'o' | b'A' | b'M' | b'O')
-            && (eq_ascii_ci(host, "accounts.google.com")
-                || eq_ascii_ci(host, "myaccount.google.com")
-                || eq_ascii_ci(host, "ogs.google.com"))
-        {
+        // Never intercept critical Google auth / font / YouTube static media hosts
+        if Self::is_critical_allowlist_host(host) {
             return None;
         }
 
@@ -612,19 +633,10 @@ impl KovaShield {
             return Some(host);
         }
 
-        // 3. Single-pass high-precision ad endpoint check (catches first-party YouTube/Google & CDN ad paths)
+        // 3. Single-pass high-precision ad endpoint check (never blocks videoplayback or player API)
         let pq = extract_path_query_slice(url);
-        if pq.len() >= 8 {
-            if matches_core_ad_path(pq) && !Self::is_direct_download_url(url) {
-                return Some(host);
-            }
-            if (eq_ascii_ci(host, "googlevideo.com")
-                || ends_with_ascii_ci(host, ".googlevideo.com"))
-                && (contains_ascii_ci(pq, "ctier=l") || contains_ascii_ci(pq, "oad="))
-                && !Self::is_direct_download_url(url)
-            {
-                return Some(host);
-            }
+        if pq.len() >= 8 && matches_core_ad_path(pq) && !Self::is_direct_download_url(url) {
+            return Some(host);
         }
 
         None
@@ -772,6 +784,37 @@ mod tests {
         assert!(shield
             .should_block_fast("https://ogs.google.com/u/0/widget/account", "https://www.google.com/")
             .is_none());
+        // v2.0.5 safety guards: schemes, critical media/font hosts, downloads, YouTube streams
+        assert!(shield
+            .should_block_fast("data:image/png;base64,abc", "https://example.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("tauri://localhost/index.html", "https://example.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://i.ytimg.com/vi/abc/hqdefault.jpg", "https://www.youtube.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://yt3.ggpht.com/avatar", "https://www.youtube.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://fonts.gstatic.com/s/inter/v1.woff2", "https://example.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://www.youtube.com/youtubei/v1/player", "https://www.youtube.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://rr1---sn.googlevideo.com/videoplayback?ctier=l&oad=1", "https://www.youtube.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://ads.example.com/archive.tar", "https://example.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://ads.example.com/clip.webm", "https://example.com/")
+            .is_none());
+        assert!(shield
+            .should_block_fast("https://www.youtube.com/pagead/viewthroughconversion/1", "https://www.youtube.com/")
+            .is_some());
     }
 
     #[test]

@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "./styles/tokens.css";
 
 @layer base {
   html,
@@ -10,9 +9,9 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: var(--bg-chrome);
+    background-color: var(--bg-canvas);
     color: var(--text-primary);
-    font-family: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+    font-family: var(--font-ui);
     letter-spacing: -0.012em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -21,13 +20,14 @@
 
   code,
   pre,
+  kbd,
   .font-mono {
-    font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    font-family: var(--font-mono);
   }
 }
 
 .kova-display {
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
 }
 
 .kova-num {
@@ -36,11 +36,26 @@
 
 .kova-micro {
   transition-property: transform, opacity;
-  transition-duration: 140ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-duration: var(--dur-snap);
+  transition-timing-function: var(--ease-machined);
 }
 
-/* Minimal Obsidian Scrollbars */
+.kova-popover-enter {
+  animation: kovaPopoverIn 140ms var(--ease-machined) forwards;
+}
+
+@keyframes kovaPopoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Minimal Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -51,7 +66,7 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(140, 148, 164, 0.25);
+  background: rgba(140, 148, 164, 0.24);
   border-radius: 999px;
 }
 
@@ -59,27 +74,75 @@
   background: rgba(140, 148, 164, 0.42);
 }
 
-/* Subtle whisper-quiet top light — zero neon/AI glows */
-.kova-start-aura {
-  background:
-    radial-gradient(640px circle at 50% 0%, rgba(255, 255, 255, 0.025), transparent 65%),
-    var(--bg-start);
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
-[data-theme="light"] .kova-start-aura {
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+/* Static 3-Layer Atmospheric Surface (zero canvas loop, zero CPU/GPU overhead) */
+.kova-start-surface {
+  position: relative;
   background:
-    radial-gradient(640px circle at 50% 0%, rgba(0, 0, 0, 0.025), transparent 65%),
-    var(--bg-start);
+    radial-gradient(ellipse 58% 36% at 50% 0%, rgba(255, 255, 255, 0.038), transparent 72%),
+    var(--bg-canvas);
+}
+
+[data-theme="light"] .kova-start-surface {
+  background:
+    radial-gradient(ellipse 58% 36% at 50% 0%, rgba(0, 0, 0, 0.028), transparent 72%),
+    var(--bg-canvas);
+}
+
+.kova-dot-matrix {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.048) 1px, transparent 1px);
+  background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(ellipse 68% 60% at 50% 44%, #000 18%, transparent 100%);
+  mask-image: radial-gradient(ellipse 68% 60% at 50% 44%, #000 18%, transparent 100%);
+}
+
+[data-theme="light"] .kova-dot-matrix {
+  background-image: radial-gradient(rgba(0, 0, 0, 0.055) 1px, transparent 1px);
+}
+
+.kova-grain-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.028;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+[data-kova-grain="off"] .kova-grain-layer {
+  display: none;
+}
+
+/* Color-bloom favorite tile favicon */
+.kova-tile-favicon {
+  filter: saturate(0.45) brightness(0.92);
+  opacity: 0.85;
+  transition: filter 150ms var(--ease-machined), opacity 150ms var(--ease-machined);
+}
+
+.group:hover .kova-tile-favicon {
+  filter: saturate(1) brightness(1);
+  opacity: 1;
 }
 
 @keyframes kovaPulseRing {
   0%, 100% {
     transform: scale(1);
-    opacity: 0.75;
+    opacity: 0.7;
   }
   50% {
-    transform: scale(1.14);
-    opacity: 0.25;
+    transform: scale(1.16);
+    opacity: 0.2;
   }
 }
 

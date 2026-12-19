@@ -5,6 +5,7 @@ mod commands;
 mod db;
 mod default_browser;
 mod extensions;
+mod favicon_cache;
 mod kova_shield;
 mod migrator;
 mod models;
@@ -361,6 +362,14 @@ pub fn run() {
             commands::set_split_view_ratio,
             commands::close_split_view,
             commands::toggle_privacy_blur,
+            // v2.0.5: YouTube Fast-Start, Kova Search Skin, Finish & Favicon Cache
+            commands::get_yt_fast_prefs,
+            commands::set_yt_fast_prefs,
+            commands::set_kova_search_skin,
+            commands::set_kova_finish,
+            commands::set_tab_sleep_minutes,
+            commands::get_cached_favicon,
+            commands::clear_favicon_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kova Browser application");

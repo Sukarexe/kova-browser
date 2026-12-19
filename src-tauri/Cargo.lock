@@ -2061,7 +2061,7 @@ dependencies = [
 
 [[package]]
 name = "kova-browser"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",

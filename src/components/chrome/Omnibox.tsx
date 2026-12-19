@@ -1,21 +1,28 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Bookmark, CornerDownLeft, Globe, Lock, Search, Star } from "lucide-react";
+import {
+  Bookmark,
+  Check,
+  Copy,
+  CornerDownLeft,
+  Globe,
+  Link2,
+  Lock,
+  Search,
+  Star,
+} from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
+import { parseKovaSearchQuery } from "../../utils/searchUrl";
 import type { OmniboxSuggestion } from "../../types/kova";
 
-function formatDisplayUrl(url: string): string {
-  if (!url || url === "kova://start") return "";
-  return url;
-}
-
-function getHostnameLabel(url: string): string {
-  if (!url || url === "kova://start") return "Search or enter website";
+function splitDisplayUrl(raw: string): { host: string; path: string } {
   try {
-    const u = new URL(url);
-    return u.hostname.replace(/^www\./, "") || url;
+    const u = new URL(raw);
+    const host = u.hostname.replace(/^www\./, "");
+    const path = `${u.pathname === "/" ? "" : u.pathname}${u.search}`;
+    return { host: host || raw, path };
   } catch {
-    return url;
+    return { host: raw, path: "" };
   }
 }
 
@@ -23,6 +30,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
   const activeTabId = useKovaStore((s) => s.activeTabId);
   const tabs = useKovaStore((s) => s.tabs);
   const bookmarks = useKovaStore((s) => s.bookmarks);
+  const kovaSearchSkinEnabled = useKovaStore((s) => s.kovaSearchSkinEnabled);
   const omniboxFocusTrigger = useKovaStore((s) => s.omniboxFocusTrigger);
   const navigateActive = useKovaStore((s) => s.navigateActive);
   const toggleCurrentBookmark = useKovaStore((s) => s.toggleCurrentBookmark);
@@ -33,10 +41,19 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
     [tabs, activeTabId]
   );
 
+  const parsedSearch = useMemo(
+    () => (activeTab?.url ? parseKovaSearchQuery(activeTab.url) : null),
+    [activeTab?.url]
+  );
+  const showKovaSearchChip = Boolean(parsedSearch?.isGoogleSearch && kovaSearchSkinEnabled);
+
   const [focused, setFocused] = useState(false);
+  const [showRawUrl, setShowRawUrl] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [value, setValue] = useState("");
   const [suggestions, setSuggestions] = useState<OmniboxSuggestion[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(-1);
+
   const inputRef = useRef<HTMLInputElement>(null);
   const blurTimerRef = useRef<number | null>(null);
   const submittingRef = useRef(false);
@@ -53,13 +70,22 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
     };
   }, []);
 
+  const getEditableValue = () => {
+    if (!activeTab?.url || activeTab.url === "kova://start") return "";
+    if (showKovaSearchChip && parsedSearch && !showRawUrl) {
+      return parsedSearch.query;
+    }
+    return activeTab.url;
+  };
+
   useEffect(() => {
     if (!focused) {
-      setValue(formatDisplayUrl(activeTab?.url ?? ""));
+      setShowRawUrl(false);
+      setValue(getEditableValue());
       setSuggestions([]);
       setSelectedIndex(-1);
     }
-  }, [activeTab?.url, activeTabId, focused]);
+  }, [activeTab?.url, activeTabId, focused, showKovaSearchChip]);
 
   useEffect(() => {
     if (omniboxFocusTrigger === 0) return;
@@ -68,12 +94,34 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
       blurTimerRef.current = null;
     }
     setFocused(true);
-    setValue(formatDisplayUrl(activeTab?.url ?? ""));
+    setShowRawUrl(false);
+    const nextVal =
+      activeTab?.url && activeTab.url !== "kova://start"
+        ? showKovaSearchChip && parsedSearch
+          ? parsedSearch.query
+          : activeTab.url
+        : "";
+    setValue(nextVal);
     requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     });
   }, [omniboxFocusTrigger]);
+
+  // Ctrl+Shift+C copies raw URL quickly
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "c") {
+        if (activeTab?.url && activeTab.url.startsWith("http")) {
+          navigator.clipboard?.writeText(activeTab.url).catch(() => {});
+          setCopiedUrl(true);
+          window.setTimeout(() => setCopiedUrl(false), 1200);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeTab?.url]);
 
   useEffect(() => {
     if (!focused) return;
@@ -99,6 +147,13 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
   }, [bookmarks, activeTab]);
 
   const isHttps = Boolean(activeTab?.url?.startsWith("https://"));
+  const urlParts = useMemo(
+    () =>
+      activeTab?.url && activeTab.url !== "kova://start"
+        ? splitDisplayUrl(activeTab.url)
+        : null,
+    [activeTab?.url]
+  );
 
   const commitNavigation = (target: string) => {
     const cleaned = target.trim();
@@ -109,6 +164,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
       blurTimerRef.current = null;
     }
     setFocused(false);
+    setShowRawUrl(false);
     setSuggestions([]);
     setSelectedIndex(-1);
     setOmniboxDropdownOpen(false);
@@ -126,12 +182,20 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
     }
   };
 
+  const handleCopyRawUrl = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!activeTab?.url) return;
+    navigator.clipboard?.writeText(activeTab.url).catch(() => {});
+    setCopiedUrl(true);
+    window.setTimeout(() => setCopiedUrl(false), 1200);
+  };
+
   return (
     <div
       data-no-drag="true"
       onMouseDown={(e) => e.stopPropagation()}
-      className={`relative flex items-center flex-1 min-w-[180px] ${
-        compact ? "h-[28px] max-w-[440px]" : "h-[29px] max-w-[660px] mx-auto"
+      className={`group/omni relative flex items-center flex-1 min-w-[180px] ${
+        compact ? "h-[28px] max-w-[440px]" : "h-[30px] max-w-[760px] mx-auto"
       }`}
     >
       <form
@@ -139,11 +203,11 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
           e.preventDefault();
           submitCurrent();
         }}
-        className={`flex items-center w-full h-full rounded-[10px] px-2.5 gap-2 border kova-micro ${
-          focused
-            ? "bg-[var(--bg-surface)] border-[var(--border-focus)]"
-            : "bg-[var(--bg-input)] border-[var(--border-hairline)] hover:border-[var(--border-strong)]"
-        }`}
+        style={{
+          boxShadow: "var(--bevel-well)",
+          borderColor: focused ? "var(--accent-border)" : "var(--border-hairline)",
+        }}
+        className="flex items-center w-full h-full rounded-[10px] px-2.5 gap-2 bg-[var(--bg-well)] border kova-micro"
         onClick={() => {
           if (!focused) {
             if (blurTimerRef.current !== null) {
@@ -151,7 +215,14 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
               blurTimerRef.current = null;
             }
             setFocused(true);
-            setValue(formatDisplayUrl(activeTab?.url ?? ""));
+            setShowRawUrl(false);
+            setValue(
+              activeTab?.url && activeTab.url !== "kova://start"
+                ? showKovaSearchChip && parsedSearch
+                  ? parsedSearch.query
+                  : activeTab.url
+                : ""
+            );
             requestAnimationFrame(() => {
               inputRef.current?.focus();
               inputRef.current?.select();
@@ -159,18 +230,31 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
           }
         }}
       >
-        <span className="shrink-0 text-[var(--text-secondary)]">
-          {isHttps ? (
-            <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.65} />
-          ) : (
-            <Search className="w-3.5 h-3.5" strokeWidth={1.65} />
-          )}
-        </span>
+        {/* Left Indicator */}
+        {!focused && showKovaSearchChip ? (
+          <span className="h-[20px] px-2 rounded-md bg-[var(--bg-hover)] border border-[var(--border-hairline)] flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)] shrink-0">
+            <span
+              style={{ backgroundColor: "var(--accent)" }}
+              className="w-[6px] h-[6px] rounded-full shrink-0"
+            />
+            <span>Kova Search</span>
+          </span>
+        ) : (
+          <span className="shrink-0 text-[var(--text-muted)]">
+            {isHttps ? (
+              <Lock className="w-[13px] h-[13px]" strokeWidth={1.6} />
+            ) : (
+              <Search className="w-[13px] h-[13px]" strokeWidth={1.6} />
+            )}
+          </span>
+        )}
 
+        {/* Center Input or Clean Display */}
         {focused ? (
           <input
             ref={inputRef}
             type="text"
+            dir="auto"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onFocus={() => {
@@ -184,6 +268,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
               blurTimerRef.current = window.setTimeout(() => {
                 if (!submittingRef.current) {
                   setFocused(false);
+                  setShowRawUrl(false);
                   setSuggestions([]);
                 }
               }, 160);
@@ -192,6 +277,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
               if (e.key === "Escape") {
                 e.stopPropagation();
                 setFocused(false);
+                setShowRawUrl(false);
                 setSuggestions([]);
                 inputRef.current?.blur();
               } else if (e.key === "ArrowDown") {
@@ -209,61 +295,109 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
                 submitCurrent();
               }
             }}
-            placeholder="Search or enter website URL"
+            placeholder="Search with Kova or enter a URL…"
             className="w-full min-w-0 bg-transparent text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none font-mono"
             spellCheck={false}
           />
-        ) : (
+        ) : showKovaSearchChip && parsedSearch ? (
           <span
-            className={`w-full truncate text-[12.5px] cursor-text ${
-              activeTab?.url && activeTab.url !== "kova://start"
-                ? "text-[var(--text-primary)]"
-                : "text-[var(--text-muted)]"
-            }`}
+            dir="auto"
+            className="w-full truncate text-[12.5px] font-medium text-[var(--text-primary)] cursor-text"
           >
-            {getHostnameLabel(activeTab?.url ?? "")}
+            {parsedSearch.query}
+          </span>
+        ) : urlParts ? (
+          <span className="w-full truncate text-[12.5px] cursor-text">
+            <span className="text-[var(--text-primary)] font-medium">{urlParts.host}</span>
+            {urlParts.path && (
+              <span className="text-[#787f8d] font-mono text-[11.5px]">{urlParts.path}</span>
+            )}
+          </span>
+        ) : (
+          <span className="w-full truncate text-[12.5px] text-[var(--text-muted)] cursor-text">
+            Search with Kova or enter a URL…
           </span>
         )}
 
-        {focused && (
-          <button
-            type="submit"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              e.stopPropagation();
-              submitCurrent();
-            }}
-            title="Go / Search (Enter)"
-            aria-label="Go"
-            className="shrink-0 w-5 h-5 rounded-md bg-[var(--bg-hover)] hover:bg-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
-          >
-            <CornerDownLeft className="w-3 h-3" strokeWidth={1.8} />
-          </button>
-        )}
-
-        {!focused && activeTab?.url && activeTab.url !== "kova://start" && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleCurrentBookmark();
-            }}
-            title={isBookmarked ? "Remove Bookmark (Ctrl+D)" : "Bookmark Page (Ctrl+D)"}
-            className="shrink-0 p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            {isBookmarked ? (
-              <Bookmark className="w-3.5 h-3.5 text-[var(--text-primary)] fill-[var(--text-primary)]" strokeWidth={1.6} />
-            ) : (
-              <Star className="w-3.5 h-3.5" strokeWidth={1.6} />
+        {/* Right Micro-Actions */}
+        {focused ? (
+          <div className="flex items-center gap-1 shrink-0">
+            {showKovaSearchChip && parsedSearch && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const nextRaw = !showRawUrl;
+                  setShowRawUrl(nextRaw);
+                  setValue(nextRaw ? parsedSearch.rawUrl : parsedSearch.query);
+                  requestAnimationFrame(() => inputRef.current?.select());
+                }}
+                title={showRawUrl ? "Show decoded query" : "Inspect raw Google URL"}
+                className="h-5 px-1.5 rounded bg-[var(--bg-hover)] text-[10px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+              >
+                <Link2 className="w-2.5 h-2.5" />
+                URL
+              </button>
             )}
-          </button>
+            <button
+              type="submit"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation();
+                submitCurrent();
+              }}
+              title="Go / Search (Enter)"
+              aria-label="Go"
+              style={{ backgroundColor: "var(--accent)", color: "var(--accent-ink)" }}
+              className="w-5 h-5 rounded-md flex items-center justify-center cursor-pointer active:scale-95 kova-micro"
+            >
+              <CornerDownLeft className="w-3 h-3" strokeWidth={1.9} />
+            </button>
+          </div>
+        ) : (
+          activeTab?.url &&
+          activeTab.url !== "kova://start" && (
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyRawUrl}
+                title="Copy URL (Ctrl+Shift+C)"
+                className="opacity-0 group-hover/omni:opacity-100 p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] kova-micro cursor-pointer"
+              >
+                {copiedUrl ? (
+                  <Check className="w-3 h-3 text-[var(--status-ok)]" strokeWidth={1.9} />
+                ) : (
+                  <Copy className="w-3 h-3" strokeWidth={1.6} />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleCurrentBookmark();
+                }}
+                title={isBookmarked ? "Remove Bookmark (Ctrl+D)" : "Bookmark Page (Ctrl+D)"}
+                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {isBookmarked ? (
+                  <Bookmark
+                    className="w-3.5 h-3.5 text-[var(--text-primary)] fill-[var(--text-primary)]"
+                    strokeWidth={1.6}
+                  />
+                ) : (
+                  <Star className="w-3.5 h-3.5" strokeWidth={1.6} />
+                )}
+              </button>
+            </div>
+          )
         )}
       </form>
 
       {dropdownOpen && (
         <div
           style={{ boxShadow: "var(--shadow-popover)" }}
-          className="absolute left-0 right-0 top-[35px] z-[999] rounded-xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] overflow-hidden py-1"
+          className="kova-popover-enter absolute left-0 right-0 top-[36px] z-[999] rounded-2xl bg-[var(--bg-popover)] backdrop-blur-[18px] border border-[var(--border-popover)] overflow-hidden py-1.5"
         >
           {suggestions.map((item, idx) => (
             <button
@@ -274,15 +408,15 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
                 commitNavigation(item.url);
               }}
               className={`w-full px-3 py-2 flex items-center gap-2.5 text-left kova-micro cursor-pointer ${
-                idx === selectedIndex ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]/70"
+                idx === selectedIndex ? "bg-[var(--bg-hover)]" : "hover:bg-white/[0.04]"
               }`}
             >
-              <Globe className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.6} />
+              <Globe className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />
               <div className="min-w-0 flex-1">
                 <div className="text-[12.5px] font-medium text-[var(--text-primary)] truncate">
                   {item.title}
                 </div>
-                <div className="text-[11px] font-mono text-[var(--text-secondary)] truncate">
+                <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
                   {item.url}
                 </div>
               </div>

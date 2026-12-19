@@ -1,14 +1,14 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Mic,
   MoreHorizontal,
   PanelLeft,
   RotateCw,
   Shield,
-  Sparkles,
   X,
 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
@@ -25,7 +25,6 @@ export const Titlebar: React.FC = () => {
   const tabs = useKovaStore((s) => s.tabs);
   const activeTabId = useKovaStore((s) => s.activeTabId);
   const shield = useKovaStore((s) => s.shield);
-  const globalBlockedCount = useKovaStore((s) => s.globalBlockedCount);
   const aiPanelOpen = useKovaStore((s) => s.aiPanelOpen);
   const voiceState = useKovaStore((s) => s.voiceState);
 
@@ -42,78 +41,96 @@ export const Titlebar: React.FC = () => {
   const downloadsOpen = useKovaStore((s) => s.downloadsOpen);
   const setDownloadsOpen = useKovaStore((s) => s.setDownloadsOpen);
 
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  // Loading progress rail (scaleX GPU-composited)
+  const [railVisible, setRailVisible] = useState(false);
+  const [railScale, setRailScale] = useState(0);
+
+  useEffect(() => {
+    if (activeTab?.isLoading) {
+      setRailVisible(true);
+      setRailScale(0.32);
+      const t1 = window.setTimeout(() => setRailScale(0.76), 180);
+      return () => clearTimeout(t1);
+    }
+    if (railVisible) {
+      setRailScale(1);
+      const t2 = window.setTimeout(() => {
+        setRailVisible(false);
+        setRailScale(0);
+      }, 180);
+      return () => clearTimeout(t2);
+    }
+  }, [activeTab?.isLoading, railVisible]);
+
   const activeDownloads = downloads.filter(
     (d) => d.status === "in_progress" || d.status === "downloading"
   );
   const hasCompletedDownload =
     activeDownloads.length === 0 && downloads.some((d) => d.status === "completed");
+  const dlProgress =
+    activeDownloads.length > 0 && activeDownloads[0].totalBytes > 0
+      ? Math.min(1, activeDownloads[0].receivedBytes / activeDownloads[0].totalBytes)
+      : activeDownloads.length > 0
+      ? 0.45
+      : 0;
+  const ringCircumference = 2 * Math.PI * 10;
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  let currentHost = "";
+  try {
+    if (activeTab?.url?.startsWith("http")) {
+      currentHost = new URL(activeTab.url).hostname.replace(/^www\./, "");
+    }
+  } catch {}
+  const shieldActiveOnHost =
+    shield.globalEnabled && !(currentHost && shield.whitelistedDomains.includes(currentHost));
+  const shieldCount = activeTab?.blockedCount ?? 0;
 
   const handleDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, input, a, [data-no-drag='true']")) return;
-    invoke("win_start_drag").catch(() => {});
+    invoke("win_start_drag").catch((err) => console.error("[Kova][win] drag:", err));
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("button, input, a, [data-no-drag='true']")) return;
-    invoke("win_toggle_maximize").catch(() => {});
+    invoke("win_toggle_maximize").catch((err) => console.error("[Kova][win] max:", err));
   };
 
   const navBtnCls =
-    "w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:pointer-events-none kova-micro cursor-pointer shrink-0";
+    "w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-30 disabled:pointer-events-none kova-micro cursor-pointer shrink-0";
 
   const rightActionStrip = (
     <div
       data-no-drag="true"
       onMouseDown={(e) => e.stopPropagation()}
-      className="flex items-center gap-1.5 shrink-0"
+      className="flex items-center gap-1 pr-[2px] shrink-0"
     >
       <MediaPill />
 
-      {/* Kova Shield Pill */}
+      {/* Shield Instrument Pill */}
       <button
         type="button"
         onClick={() => setShieldOpen(!shieldOpen)}
-        title="Kova Shield — Custom Rust AdBlocker"
-        className={`h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium kova-micro cursor-pointer ${
-          shield.globalEnabled
-            ? "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-            : "bg-[var(--bg-hover)] border-[var(--border-hairline)] text-[var(--text-muted)]"
-        }`}
+        title="Kova Shield — Network & Cosmetic Protection"
+        className="h-[26px] px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-hover)] flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] kova-micro cursor-pointer"
       >
-        <Shield
-          className={`w-4 h-4 ${
-            shield.globalEnabled ? "text-[var(--text-secondary)]" : "text-[var(--text-muted)]"
-          }`}
-          strokeWidth={1.65}
+        <span
+          style={{
+            backgroundColor: shieldActiveOnHost ? "var(--status-ok)" : "var(--text-dim)",
+          }}
+          className="w-1.5 h-1.5 rounded-full shrink-0"
         />
-        <span className="kova-num font-mono text-[11px] text-[var(--text-secondary)]">
-          {(activeTab?.blockedCount ?? 0) > 0
-            ? activeTab?.blockedCount
-            : globalBlockedCount}
-        </span>
-      </button>
-
-      {/* Kova AI ("Jarvis") */}
-      <button
-        type="button"
-        onClick={() => setAiPanelOpen(!aiPanelOpen)}
-        title="Kova AI — Jarvis Assistant (Ctrl+Shift+A · Alt+Space)"
-        className={`relative h-[26px] px-2.5 rounded-full border flex items-center gap-1.5 text-[11.5px] font-medium kova-micro cursor-pointer ${
-          aiPanelOpen || voiceState !== "IDLE"
-            ? "bg-[var(--bg-tab-active)] border-[var(--border-focus)] text-[var(--text-primary)]"
-            : "bg-transparent border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-        }`}
-      >
-        {voiceState === "LISTENING" && (
-          <span className="absolute inset-0 rounded-full border border-[var(--border-focus)] kova-orb-pulse pointer-events-none" />
+        <Shield className="w-[14px] h-[14px]" strokeWidth={1.6} />
+        {shieldCount > 0 && (
+          <span className="kova-num font-mono text-[10.5px] text-[var(--text-primary)]">
+            {shieldCount}
+          </span>
         )}
-        <Sparkles className="w-4 h-4" strokeWidth={1.65} />
-        <span className="hidden sm:inline">Jarvis</span>
       </button>
 
+      {/* Downloads Button with SVG Circular Progress Ring */}
       <button
         type="button"
         onClick={() => setDownloadsOpen(!downloadsOpen)}
@@ -125,20 +142,63 @@ export const Titlebar: React.FC = () => {
             : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
         }`}
       >
-        <Download
-          className={`w-4 h-4 ${
-            activeDownloads.length > 0 ? "text-[var(--text-primary)] animate-pulse" : ""
-          }`}
-          strokeWidth={1.65}
-        />
         {activeDownloads.length > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[var(--text-primary)] text-[var(--bg-chrome)] text-[9px] font-mono flex items-center justify-center">
-            {activeDownloads.length}
-          </span>
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            className="absolute inset-0 m-auto -rotate-90 pointer-events-none"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+              fill="none"
+              stroke="rgba(255,255,255,0.08)"
+              strokeWidth="1.5"
+            />
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+              fill="none"
+              style={{ stroke: "var(--accent)" }}
+              strokeWidth="1.5"
+              strokeDasharray={ringCircumference}
+              strokeDashoffset={ringCircumference * (1 - dlProgress)}
+              strokeLinecap="round"
+            />
+          </svg>
         )}
+        <Download className="w-[15px] h-[15px]" strokeWidth={1.6} />
         {hasCompletedDownload && (
-          <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--text-secondary)]" />
+          <span
+            style={{ backgroundColor: "var(--status-ok)" }}
+            className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+          />
         )}
+      </button>
+
+      {/* Minimal Monochrome Jarvis Keycap */}
+      <button
+        type="button"
+        onClick={() => setAiPanelOpen(!aiPanelOpen)}
+        title="Jarvis Assistant (Alt+Space)"
+        className={`h-[26px] px-2.5 rounded-lg border flex items-center gap-1.5 text-[11.5px] font-medium kova-micro cursor-pointer ${
+          aiPanelOpen || voiceState !== "IDLE"
+            ? "bg-[var(--bg-hover)] border-[var(--border-strong)] text-[var(--text-primary)]"
+            : "bg-[var(--bg-surface-elevated)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        }`}
+      >
+        {voiceState === "LISTENING" ? (
+          <span
+            style={{ backgroundColor: "var(--accent)" }}
+            className="w-1.5 h-1.5 rounded-full kova-orb-pulse"
+          />
+        ) : (
+          <Mic className="w-[13px] h-[13px]" strokeWidth={1.65} />
+        )}
+        <span className="hidden sm:inline">Jarvis</span>
       </button>
 
       <button
@@ -146,9 +206,13 @@ export const Titlebar: React.FC = () => {
         onClick={() => setOverflowOpen(!overflowOpen)}
         title="More Tools & Settings"
         aria-label="Menu"
-        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] kova-micro cursor-pointer"
+        className={`w-7 h-7 rounded-lg flex items-center justify-center kova-micro cursor-pointer ${
+          overflowOpen
+            ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
+            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        }`}
       >
-        <MoreHorizontal className="w-4 h-4" strokeWidth={1.65} />
+        <MoreHorizontal className="w-[15px] h-[15px]" strokeWidth={1.65} />
       </button>
     </div>
   );
@@ -157,7 +221,7 @@ export const Titlebar: React.FC = () => {
     <div
       data-no-drag="true"
       onMouseDown={(e) => e.stopPropagation()}
-      className="flex items-center gap-0.5 shrink-0"
+      className="flex items-center gap-0.5 pl-2 shrink-0"
     >
       {layoutMode === "vertical" && (
         <button
@@ -166,7 +230,7 @@ export const Titlebar: React.FC = () => {
           title="Toggle Sidebar (Ctrl+B)"
           className={navBtnCls}
         >
-          <PanelLeft className="w-4 h-4" strokeWidth={1.65} />
+          <PanelLeft className="w-[15px] h-[15px]" strokeWidth={1.6} />
         </button>
       )}
       <button
@@ -176,7 +240,7 @@ export const Titlebar: React.FC = () => {
         title="Back (Alt+Left)"
         className={navBtnCls}
       >
-        <ChevronLeft className="w-4 h-4" strokeWidth={1.65} />
+        <ChevronLeft className="w-[15px] h-[15px]" strokeWidth={1.6} />
       </button>
       <button
         type="button"
@@ -185,7 +249,7 @@ export const Titlebar: React.FC = () => {
         title="Forward (Alt+Right)"
         className={navBtnCls}
       >
-        <ChevronRight className="w-4 h-4" strokeWidth={1.65} />
+        <ChevronRight className="w-[15px] h-[15px]" strokeWidth={1.6} />
       </button>
       <button
         type="button"
@@ -194,45 +258,60 @@ export const Titlebar: React.FC = () => {
         className={navBtnCls}
       >
         {activeTab?.isLoading ? (
-          <X className="w-4 h-4" strokeWidth={1.65} />
+          <X className="w-[15px] h-[15px]" strokeWidth={1.6} />
         ) : (
-          <RotateCw className="w-4 h-4" strokeWidth={1.65} />
+          <RotateCw className="w-[14px] h-[14px]" strokeWidth={1.6} />
         )}
       </button>
     </div>
+  );
+
+  const loadingRail = (
+    <div
+      style={{
+        backgroundColor: "var(--accent)",
+        transform: `scaleX(${railScale})`,
+        opacity: railVisible ? 1 : 0,
+        transformOrigin: "left",
+        transition: "transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease",
+      }}
+      className="absolute bottom-0 left-0 right-0 h-[1.5px] pointer-events-none"
+    />
   );
 
   if (layoutMode === "separate") {
     return (
       <header
         data-tauri-drag-region
-        style={{ backgroundColor: "var(--chrome-bg-effective)" }}
-        className="relative z-[900] w-full select-none border-b border-[var(--border-hairline)] shrink-0"
+        className="relative z-[900] w-full select-none shrink-0"
       >
-        {/* Row 1: 38px Tab Strip + Window Controls */}
+        {/* Row 1: 38px Tab Strip */}
         <div
           data-tauri-drag-region
           onMouseDown={handleDragMouseDown}
           onDoubleClick={handleDoubleClick}
-          className="h-[38px] flex items-center pl-2.5 gap-2"
+          style={{ backgroundColor: "var(--bg-deck)" }}
+          className="h-[38px] flex items-center"
         >
-          <div className="flex items-center gap-1.5 shrink-0 pr-1">
-            <KovaLogo size={18} />
+          <div className="flex items-center shrink-0 ml-[12px] mr-[8px]">
+            <KovaLogo size={20} />
           </div>
           <TabStrip />
           <WindowControls />
         </div>
 
-        {/* Row 2: 38px Navigation + Centered Omnibox + Shield/AI/Menu */}
+        {/* Row 2: 40px Navigation & Command Toolbar (Total = 78px exact!) */}
         <div
           data-tauri-drag-region
           onMouseDown={handleDragMouseDown}
           onDoubleClick={handleDoubleClick}
-          className="h-[38px] flex items-center px-2.5 gap-2.5"
+          style={{ backgroundColor: "var(--bg-surface)" }}
+          className="relative h-[40px] flex items-center pr-[10px] gap-2 border-b border-[var(--border-hairline)]"
         >
           {navControls}
           <Omnibox />
           {rightActionStrip}
+          {loadingRail}
         </div>
       </header>
     );
@@ -244,16 +323,17 @@ export const Titlebar: React.FC = () => {
         data-tauri-drag-region
         onMouseDown={handleDragMouseDown}
         onDoubleClick={handleDoubleClick}
-        style={{ backgroundColor: "var(--chrome-bg-effective)" }}
-        className="relative z-[900] w-full h-[38px] flex items-center pl-2.5 gap-2 select-none border-b border-[var(--border-hairline)] shrink-0"
+        style={{ backgroundColor: "var(--bg-surface)" }}
+        className="relative z-[900] w-full h-[38px] flex items-center gap-2 select-none border-b border-[var(--border-hairline)] shrink-0"
       >
-        <div className="flex items-center gap-1.5 shrink-0">
-          <KovaLogo size={18} />
+        <div className="flex items-center shrink-0 ml-[12px]">
+          <KovaLogo size={20} />
         </div>
         {navControls}
         <Omnibox />
         {rightActionStrip}
         <WindowControls />
+        {loadingRail}
       </header>
     );
   }
@@ -264,17 +344,18 @@ export const Titlebar: React.FC = () => {
       data-tauri-drag-region
       onMouseDown={handleDragMouseDown}
       onDoubleClick={handleDoubleClick}
-      style={{ backgroundColor: "var(--chrome-bg-effective)" }}
-      className="relative z-[900] w-full h-[38px] flex items-center pl-2.5 gap-2 select-none border-b border-[var(--border-hairline)] shrink-0"
+      style={{ backgroundColor: "var(--bg-surface)" }}
+      className="relative z-[900] w-full h-[38px] flex items-center gap-2 select-none border-b border-[var(--border-hairline)] shrink-0"
     >
-      <div className="flex items-center gap-1.5 shrink-0">
-        <KovaLogo size={18} />
+      <div className="flex items-center shrink-0 ml-[12px]">
+        <KovaLogo size={20} />
       </div>
       {navControls}
       <Omnibox compact />
       <TabStrip compact />
       {rightActionStrip}
       <WindowControls />
+      {loadingRail}
     </header>
   );
 };

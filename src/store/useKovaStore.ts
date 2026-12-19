@@ -12,6 +12,7 @@ import type {
   ExtensionItem,
   FindInPageResult,
   HistoryItem,
+  KovaFinish,
   LayoutMode,
   PerformanceStats,
   QuickNote,
@@ -30,7 +31,13 @@ import type {
   UserscriptItem,
   VoiceFsmState,
   Workspace,
+  YouTubeFastPrefs,
 } from "../types/kova";
+import { SEARCH_ENGINES, resolveInputToUrl } from "../utils/searchUrl";
+
+export { SEARCH_ENGINES };
+export const buildNavigationUrl = (raw: string, engine: SearchEngineId): string =>
+  resolveInputToUrl(raw, engine) ?? "kova://start";
 import {
   VoiceCaptureSession,
   playChime,
@@ -46,56 +53,6 @@ export type SettingsTabId =
   | "extensions"
   | "migrator"
   | "bridges";
-
-export const SEARCH_ENGINES: Record<
-  SearchEngineId,
-  { name: string; template: string; placeholder: string; short: string }
-> = {
-  google: {
-    name: "Google",
-    template: "https://www.google.com/search?q=",
-    placeholder: "Search Google or enter URL",
-    short: "G",
-  },
-  youtube: {
-    name: "YouTube",
-    template: "https://www.youtube.com/results?search_query=",
-    placeholder: "Search YouTube videos or enter URL",
-    short: "YT",
-  },
-  github: {
-    name: "GitHub",
-    template: "https://github.com/search?q=",
-    placeholder: "Search GitHub repositories or enter URL",
-    short: "GH",
-  },
-  duckduckgo: {
-    name: "DuckDuckGo",
-    template: "https://duckduckgo.com/?q=",
-    placeholder: "Search privately with DuckDuckGo",
-    short: "DDG",
-  },
-};
-
-export function resolveInputToUrl(raw: string, engine: SearchEngineId): string {
-  const input = raw.trim();
-  if (!input || input === "kova://start" || input === "about:home") return "kova://start";
-  if (/^(https?|file|kova|edge):\/\//i.test(input) || /^about:/i.test(input)) return input;
-  if (/^localhost(:\d+)?(\/|$)/i.test(input) || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/|$)/.test(input)) {
-    return `http://${input}`;
-  }
-  const hasSpaces = /\s/.test(input);
-  const looksLikeDomain =
-    !hasSpaces &&
-    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#].*)?$/i.test(input);
-  if (looksLikeDomain) {
-    return `https://${input}`;
-  }
-  const base = SEARCH_ENGINES[engine]?.template ?? SEARCH_ENGINES.google.template;
-  return `${base}${encodeURIComponent(input)}`;
-}
-
-export const buildNavigationUrl = resolveInputToUrl;
 
 let activeRecorder: VoiceCaptureSession | null = null;
 let listenersInitialized = false;
@@ -122,6 +79,12 @@ interface KovaStore {
   searchEngine: SearchEngineId;
   sidebarCollapsed: boolean;
   bookmarksBarVisible: boolean;
+  kovaFinish: KovaFinish;
+  grainEnabled: boolean;
+  kovaSearchSkinEnabled: boolean;
+  tabSleepMinutes: number;
+  ytPrefs: YouTubeFastPrefs;
+  faviconCache: Record<string, string>;
 
   // Live Feature State
   shield: ShieldStatus;
@@ -224,6 +187,13 @@ interface KovaStore {
   setSearchEngine: (engine: SearchEngineId) => Promise<void>;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setBookmarksBarVisible: (visible: boolean) => Promise<void>;
+  setKovaFinish: (finish: KovaFinish) => Promise<void>;
+  setGrainEnabled: (enabled: boolean) => Promise<void>;
+  setKovaSearchSkinEnabled: (enabled: boolean) => Promise<void>;
+  setTabSleepMinutes: (minutes: number) => Promise<void>;
+  setYtPrefs: (prefs: YouTubeFastPrefs) => Promise<void>;
+  loadFavicon: (url: string) => Promise<string | null>;
+  clearFaviconCache: () => Promise<void>;
 
   // Split View & Privacy Blur
   toggleSplitView: () => Promise<void>;
@@ -272,7 +242,7 @@ let toastTimer: number | null = null;
 
 export const useKovaStore = create<KovaStore>((set, get) => ({
   initialized: false,
-  appVersion: "2.0.4",
+  appVersion: "2.0.5",
   workspaces: [],
   activeWorkspaceId: "main",
   tabs: [],
@@ -291,6 +261,19 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   searchEngine: "google",
   sidebarCollapsed: false,
   bookmarksBarVisible: false,
+  kovaFinish: "ember",
+  grainEnabled: true,
+  kovaSearchSkinEnabled: true,
+  tabSleepMinutes: 5,
+  ytPrefs: {
+    enabled: true,
+    preferFastCodec: true,
+    disableHoverPreviews: true,
+    disableAmbientMode: true,
+    autoSkipAds: true,
+    hoverPrefetch: true,
+  },
+  faviconCache: {},
 
   shield: {
     globalEnabled: true,
@@ -395,7 +378,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         invoke<AiConfig>("get_ai_config"),
         invoke<PerformanceStats>("get_performance_stats"),
         invoke<string[]>("take_pending_launch_urls"),
-        getVersion().catch(() => "2.0.4"),
+        getVersion().catch(() => "2.0.5"),
       ]);
 
       const theme = (settings.theme === "light" ? "light" : "dark") as ThemeMode;
@@ -412,9 +395,25 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         settings.activeWorkspaceId && workspaces.some((w) => w.id === settings.activeWorkspaceId)
           ? settings.activeWorkspaceId
           : workspaces[0]?.id ?? "main";
+      const kovaFinish: KovaFinish =
+        settings.kovaFinish === "titanium" || settings.kovaFinish === "sage"
+          ? settings.kovaFinish
+          : "ember";
+      const grainEnabled = settings.grainEnabled !== "false";
+      const kovaSearchSkinEnabled = settings.kovaSearchSkinEnabled !== "false";
+      const tabSleepMinutes = Number.isFinite(Number(settings.tabSleepMinutes))
+        ? Number(settings.tabSleepMinutes)
+        : 5;
+      const ytPrefs = await invoke<YouTubeFastPrefs>("get_yt_fast_prefs").catch(() => get().ytPrefs);
 
       document.documentElement.setAttribute("data-theme", theme);
       document.documentElement.setAttribute("data-surface", surfaceMode);
+      document.documentElement.setAttribute("data-kova-finish", kovaFinish);
+      document.documentElement.setAttribute("data-kova-grain", grainEnabled ? "on" : "off");
+      try {
+        localStorage.setItem("kova-finish", kovaFinish);
+        localStorage.setItem("kova-grain", grainEnabled ? "on" : "off");
+      } catch {}
 
       await invoke("set_window_theme", {
         isDark: theme === "dark",
@@ -441,6 +440,11 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         layoutMode,
         searchEngine,
         bookmarksBarVisible: settings.bookmarksBarVisible === "true",
+        kovaFinish,
+        grainEnabled,
+        kovaSearchSkinEnabled,
+        tabSleepMinutes,
+        ytPrefs,
       });
 
       await get().syncChromeLayout();
@@ -594,6 +598,14 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       await listen<SplitViewState | null>("split-view-changed", (e) => {
         set({ splitView: e.payload });
         get().syncChromeLayout();
+      })
+    );
+
+    unlisteners.push(
+      await listen<{ kovaSearchSkinEnabled?: boolean }>("settings-updated", (e) => {
+        if (typeof e.payload.kovaSearchSkinEnabled === "boolean") {
+          set({ kovaSearchSkinEnabled: e.payload.kovaSearchSkinEnabled });
+        }
       })
     );
 
@@ -784,6 +796,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     const trimmed = rawInput.trim();
     if (!trimmed) return;
     const url = resolveInputToUrl(trimmed, get().searchEngine);
+    if (!url) return;
     if (!tabId || !get().tabs.some((t) => t.id === tabId)) {
       await get().createTab(url);
       return;
@@ -796,7 +809,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         omniboxDropdownOpen: false,
       }));
     } catch (err) {
-      console.error("[kova-nav] Navigation failed:", { tabId, url, err });
+      console.error("[Kova][nav] Navigation failed:", { tabId, url, err });
       get().showToast(`Navigation failed: ${String(err)}`, "error");
     }
   },
@@ -807,7 +820,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     const activeId = get().activeTabId;
     if (!activeId || !get().tabs.some((t) => t.id === activeId)) {
       const url = resolveInputToUrl(trimmed, get().searchEngine);
-      await get().createTab(url);
+      if (url) await get().createTab(url);
       return;
     }
     await get().navigateTab(activeId, trimmed);
@@ -1078,7 +1091,77 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
 
   setSearchEngine: async (searchEngine) => {
     set({ searchEngine });
-    await invoke("set_setting", { key: "searchEngine", value: searchEngine }).catch(() => {});
+    await invoke("set_setting", { key: "searchEngine", value: searchEngine }).catch((err) =>
+      console.error("[Kova][settings] searchEngine:", err)
+    );
+  },
+
+  setKovaFinish: async (kovaFinish) => {
+    document.documentElement.setAttribute("data-kova-finish", kovaFinish);
+    try {
+      localStorage.setItem("kova-finish", kovaFinish);
+    } catch {}
+    set({ kovaFinish });
+    await invoke("set_kova_finish", { finish: kovaFinish }).catch((err) =>
+      console.error("[Kova][settings] set_kova_finish:", err)
+    );
+  },
+
+  setGrainEnabled: async (grainEnabled) => {
+    document.documentElement.setAttribute("data-kova-grain", grainEnabled ? "on" : "off");
+    try {
+      localStorage.setItem("kova-grain", grainEnabled ? "on" : "off");
+    } catch {}
+    set({ grainEnabled });
+    await invoke("set_setting", {
+      key: "grainEnabled",
+      value: grainEnabled ? "true" : "false",
+    }).catch((err) => console.error("[Kova][settings] grainEnabled:", err));
+  },
+
+  setKovaSearchSkinEnabled: async (kovaSearchSkinEnabled) => {
+    set({ kovaSearchSkinEnabled });
+    await invoke("set_kova_search_skin", { enabled: kovaSearchSkinEnabled }).catch((err) =>
+      console.error("[Kova][settings] set_kova_search_skin:", err)
+    );
+  },
+
+  setTabSleepMinutes: async (tabSleepMinutes) => {
+    set({ tabSleepMinutes });
+    await invoke("set_tab_sleep_minutes", { minutes: tabSleepMinutes }).catch((err) =>
+      console.error("[Kova][settings] set_tab_sleep_minutes:", err)
+    );
+  },
+
+  setYtPrefs: async (ytPrefs) => {
+    set({ ytPrefs });
+    await invoke("set_yt_fast_prefs", { prefs: ytPrefs }).catch((err) =>
+      console.error("[Kova][settings] set_yt_fast_prefs:", err)
+    );
+  },
+
+  loadFavicon: async (url) => {
+    try {
+      const origin = new URL(url).origin;
+      const existing = get().faviconCache[origin];
+      if (existing) return existing;
+      const dataUri = await invoke<string | null>("get_cached_favicon", { url });
+      if (dataUri) {
+        set((state) => ({
+          faviconCache: { ...state.faviconCache, [origin]: dataUri },
+        }));
+      }
+      return dataUri;
+    } catch {
+      return null;
+    }
+  },
+
+  clearFaviconCache: async () => {
+    await invoke("clear_favicon_cache").catch((err) =>
+      console.error("[Kova][favicon] clear failed:", err)
+    );
+    set({ faviconCache: {} });
   },
 
   setSidebarCollapsed: (sidebarCollapsed) => {

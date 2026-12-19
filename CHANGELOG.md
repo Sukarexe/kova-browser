@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.0.5 — Kova Search Skin, YouTube Fast-Start, O(1) Shield, Tab Sleep & Machined Obsidian UI
+
+### Speed Layer & Faster YouTube Startup ($0 Local Only)
+- Standardized persistent WebView2 cache directory (`%LOCALAPPDATA%\Kova\WebView2`), `#101114` `DefaultBackgroundColor` on child controllers, 1-slot pre-warmed tab pool, and 500 ms throttled Shield telemetry emissions.
+- Hardened `Kova Shield` (`kova_shield.rs`) with scheme guards (`http`/`https` only), expanded critical Google/font/YouTube media allowlists, expanded direct download extensions, and protection for YouTube player/videoplayback streams.
+- Added `src-tauri/src/scripts/youtube_fast.js`: hardware-friendly AV1->VP9/H.264 codec priority shim, hover-preview & ambient-mode suppression CSS, safe `#movie_player` residual ad skip handler with full mute/rate restoration, early preconnects, and conservative debounced watch-URL document prefetching (live-configurable in Settings).
+- Upgraded idle tab hibernation to native `ICoreWebView2_3::TrySuspend` / `Resume()` with `ICoreWebView2_8::IsDocumentPlayingAudio` checks and `suspend_in_flight` race guards.
+- Added persistent local disk favicon cache (`favicon_cache.rs` + SQLite `favicon_cache` table, 14-day TTL, 256 KB cap, magic-byte validation) and `React.lazy` code splitting for heavy UI overlays.
+
+### In-Place "Kova Search" Over Real Google
+- Added `src-tauri/src/scripts/kova_search_skin.js` skinning real `google.*/search` pages (including country TLDs like `google.com.kw`) in warm obsidian + active hardware finish swatch with logical RTL/LTR CSS, semantic result cards, branded `Kova Search · via Google` header swap, CAPTCHA auto-bailout, and live `Kova | Classic` toggle chip persisted via origin-validated `WebMessageReceived`.
+- Added pure, unit-tested `src/utils/searchUrl.ts` (`resolveInputToUrl`, `parseKovaSearchQuery`) powering the dual-state Smart Omnibox (`[● Kova Search] <query>` pill unfocused, editable decoded query + raw `URL` toggle focused).
+
+### Signature "Machined Obsidian + Signal Ember" UI
+- Rebuilt tokens (`src/styles/tokens.css`), static dot-grid + overhead diffuser + toggleable micro-grain Start Page surface, live minute-aligned `ClockReadout`, bespoke geometric `K` mark, `78px` seamless bridged tab/toolbar chrome with `scaleX` loading rail and circular SVG download ring, color-bloom favorites tiles, and live Hardware Finish swatches (`Signal Ember`, `Titanium`, `Alpine Sage`).
+
 ## v2.0.4 — Universal Search/Enter Fix, AV Hygiene & Flagship UI Polish
 
 ### Universal Search & Navigation Fixes

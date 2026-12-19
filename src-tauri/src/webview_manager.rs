@@ -24,8 +24,9 @@ use crate::kova_shield::KovaShield;
 #[cfg(target_os = "windows")]
 use crate::state::LiveDownloadOp;
 use crate::models::{
-    DownloadItem, FindInPageResult, ScreenshotResult, SelectionActionPayload, ShieldStatsTick,
-    TabHistoryEntry, TabRecord, TabSleepPayload, TabUpdatedPayload, ViewportBounds,
+    DownloadItem, FindInPageResult, ScreenshotResult, SearchSkinPrefs, SelectionActionPayload,
+    ShieldStatsTick, TabHistoryEntry, TabRecord, TabSleepPayload, TabUpdatedPayload,
+    ViewportBounds,
 };
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -170,61 +171,102 @@ const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
   });
 })();"#;
 
-/// Strictly YouTube-scoped JSON Root Ad-Stripper — exits immediately on line 1 for all other hosts.
-const KOVA_YT_AD_STRIPPER_JS: &str = r#"(() => {
-  if (!/(^|\.)youtube\.com$/i.test(location.hostname)) return;
-  if (window.__kovaYtStripperInstalled) return;
-  window.__kovaYtStripperInstalled = true;
+const KOVA_YT_FAST_JS: &str = include_str!("scripts/youtube_fast.js");
+const KOVA_SEARCH_SKIN_JS: &str = include_str!("scripts/kova_search_skin.js");
 
-  const stripYtAds = (obj) => {
-    if (!obj || typeof obj !== 'object' || window.__kovaShieldEnabled === false) return obj;
-    try {
-      if ('adPlacements' in obj) obj.adPlacements = [];
-      if ('playerAds' in obj) obj.playerAds = [];
-      if ('adSlots' in obj) obj.adSlots = [];
-      if (obj.playerResponse && typeof obj.playerResponse === 'object') {
-        obj.playerResponse.adPlacements = [];
-        obj.playerResponse.playerAds = [];
-        obj.playerResponse.adSlots = [];
-      }
-    } catch (_) {}
-    return obj;
-  };
+fn build_boot_prefs_js(state: &AppState) -> String {
+    let yt = state
+        .yt_prefs
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let skin_enabled = state.search_skin_enabled.load(Ordering::Acquire);
+    let finish = state
+        .kova_finish
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "ember".to_string());
+    let skin = SearchSkinPrefs::from_finish(skin_enabled, &finish);
+    let yt_json = serde_json::to_string(&yt).unwrap_or_else(|_| "{}".to_string());
+    let skin_json = serde_json::to_string(&skin).unwrap_or_else(|_| "{}".to_string());
+    format!("window.__KOVA_YT_PREFS={yt_json};window.__KOVA_SEARCH_PREFS={skin_json};")
+}
 
-  try {
-    if (window.ytInitialPlayerResponse) stripYtAds(window.ytInitialPlayerResponse);
-  } catch (_) {}
-
-  const origParse = JSON.parse;
-  JSON.parse = function (text, reviver) {
-    const res = origParse.call(this, text, reviver);
-    return stripYtAds(res);
-  };
-
-  if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
-    const origRespJson = Response.prototype.json;
-    Response.prototype.json = function () {
-      return origRespJson.apply(this, arguments).then((data) => stripYtAds(data));
+fn is_google_search_source_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw.trim()) else {
+        return false;
     };
-  }
-
-  const trySkipResidualAd = (ev) => {
-    if (window.__kovaShieldEnabled === false) return;
-    const v = ev.target;
-    if (!v || v.tagName !== 'VIDEO') return;
-    const player = v.closest('.html5-video-player');
-    if (player && player.classList.contains('ad-showing')) {
-      v.muted = true;
-      if (Number.isFinite(v.duration) && v.duration > 0.3) {
-        v.currentTime = v.duration;
-      }
-      const skip = player.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button');
-      if (skip && typeof skip.click === 'function') skip.click();
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
     }
-  };
-  document.addEventListener('play', trySkipResidualAd, true);
-  document.addEventListener('timeupdate', trySkipResidualAd, true);
-})();"#;
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let h = host.to_ascii_lowercase();
+    let h = h.strip_prefix("www.").unwrap_or(&h);
+    let Some(rest) = h.strip_prefix("google.") else {
+        return false;
+    };
+    let valid_tld = rest == "com"
+        || (rest.len() == 5 && rest.starts_with("co.") && rest[3..].bytes().all(|b| b.is_ascii_lowercase()))
+        || (rest.len() == 6 && rest.starts_with("com.") && rest[4..].bytes().all(|b| b.is_ascii_lowercase()))
+        || ((2..=3).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_lowercase()));
+    if !valid_tld {
+        return false;
+    }
+    let p = parsed.path();
+    (p == "/search" || p.starts_with("/search/")) && !p.starts_with("/sorry")
+}
+
+pub fn broadcast_yt_prefs(app: &AppHandle, state: &AppState) {
+    let yt = state
+        .yt_prefs
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let Ok(json) = serde_json::to_string(&yt) else {
+        return;
+    };
+    let js = format!("(() => {{ if (window.__kovaApplyYtPrefs) window.__kovaApplyYtPrefs({json}); else window.__KOVA_YT_PREFS = {json}; }})();");
+    let warm: Vec<String> = state
+        .prewarmed_labels
+        .lock()
+        .ok()
+        .map(|q| q.iter().cloned().collect())
+        .unwrap_or_default();
+    for (label, webview) in app.webviews() {
+        if label == "main" || warm.iter().any(|w| w == &label) {
+            continue;
+        }
+        let _ = webview.eval(&js);
+    }
+}
+
+pub fn broadcast_search_prefs(app: &AppHandle, state: &AppState) {
+    let skin_enabled = state.search_skin_enabled.load(Ordering::Acquire);
+    let finish = state
+        .kova_finish
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "ember".to_string());
+    let skin = SearchSkinPrefs::from_finish(skin_enabled, &finish);
+    let Ok(json) = serde_json::to_string(&skin) else {
+        return;
+    };
+    let js = format!("(() => {{ if (window.__kovaApplySearchPrefs) window.__kovaApplySearchPrefs({json}); else window.__KOVA_SEARCH_PREFS = {json}; }})();");
+    let warm: Vec<String> = state
+        .prewarmed_labels
+        .lock()
+        .ok()
+        .map(|q| q.iter().cloned().collect())
+        .unwrap_or_default();
+    for (label, webview) in app.webviews() {
+        if label == "main" || warm.iter().any(|w| w == &label) {
+            continue;
+        }
+        let _ = webview.eval(&js);
+    }
+}
 
 const PRIVACY_BLUR_ON_JS: &str = r#"(() => {
   try {
@@ -267,8 +309,10 @@ fn parse_eval_json<T: serde::de::DeserializeOwned>(raw: &str) -> Option<T> {
 }
 
 pub fn profile_data_dir(app_data_dir: &Path) -> Result<PathBuf, String> {
-    let dir = app_data_dir.join("profiles").join("default");
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed creating profile directory: {e}"))?;
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(|base| PathBuf::from(base).join("Kova").join("WebView2"))
+        .unwrap_or_else(|| app_data_dir.join("profiles").join("default"));
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed creating WebView2 data directory: {e}"))?;
     Ok(dir)
 }
 
@@ -818,11 +862,11 @@ fn attach_native_webview2_hooks(
     is_prewarmed: bool,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
-        COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
-        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PROCESS_FAILED_KIND,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        ICoreWebView2Controller2, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_COLOR,
+        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_KEY_EVENT_KIND,
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
@@ -853,7 +897,23 @@ fn attach_native_webview2_hooks(
         let env = platform_webview.environment();
         let mut stored_tokens: Vec<i64> = Vec::new();
 
+        // Seamless dark Obsidian #101114 default background (prevents white flash before CSS paints)
+        if let Ok(ctrl2) = controller.cast::<ICoreWebView2Controller2>() {
+            unsafe {
+                let _ = ctrl2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: 16,
+                    G: 17,
+                    B: 20,
+                });
+            }
+        }
+
         if let Ok(core) = unsafe { controller.CoreWebView2() } {
+            let boot_prefs_js = app_for_com
+                .try_state::<AppState>()
+                .map(|s| build_boot_prefs_js(&s))
+                .unwrap_or_default();
             if let Some(state) = app_for_com.try_state::<AppState>() {
                 if let Ok(exts) = state.cached_extensions.read() {
                     for ext in exts.iter() {
@@ -872,17 +932,27 @@ fn attach_native_webview2_hooks(
             }
 
             unsafe {
+                if !boot_prefs_js.is_empty() {
+                    let _ = core.AddScriptToExecuteOnDocumentCreated(
+                        &HSTRING::from(boot_prefs_js),
+                        None,
+                    );
+                }
                 let _ = core.AddScriptToExecuteOnDocumentCreated(
                     &HSTRING::from(KOVA_COSMETIC_AND_PILL_JS),
                     None,
                 );
                 let _ = core.AddScriptToExecuteOnDocumentCreated(
-                    &HSTRING::from(KOVA_YT_AD_STRIPPER_JS),
+                    &HSTRING::from(KOVA_YT_FAST_JS),
+                    None,
+                );
+                let _ = core.AddScriptToExecuteOnDocumentCreated(
+                    &HSTRING::from(KOVA_SEARCH_SKIN_JS),
                     None,
                 );
             }
 
-            // 1. Floating selection pill receiver
+            // 1. Floating selection pill & origin-validated Kova Search skin toggle receiver
             let app_msg = app_for_com.clone();
             let lbl_msg = wv_label_for_com.clone();
             let mut msg_token: i64 = 0;
@@ -899,7 +969,38 @@ fn attach_native_webview2_hooks(
                         let raw = take_pwstr(raw_pwstr);
                         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
                             let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                            if msg_type == "kova-selection-action" {
+                            if msg_type == "kova_set_search_skin" {
+                                let mut src_pwstr = PWSTR::null();
+                                if args.Source(&mut src_pwstr).is_ok() {
+                                    let src = take_pwstr(src_pwstr);
+                                    if is_google_search_source_url(&src) {
+                                        if let Some(enabled) =
+                                            val.get("enabled").and_then(|v| v.as_bool())
+                                        {
+                                            if let Some(st) = app_msg.try_state::<AppState>() {
+                                                st.search_skin_enabled
+                                                    .store(enabled, Ordering::Release);
+                                                st.enqueue_db_write(DbWriteOp::SetSetting {
+                                                    key: "kovaSearchSkinEnabled".to_string(),
+                                                    value: if enabled {
+                                                        "true".to_string()
+                                                    } else {
+                                                        "false".to_string()
+                                                    },
+                                                });
+                                                let _ = app_msg.emit_to(
+                                                    "main",
+                                                    "settings-updated",
+                                                    serde_json::json!({
+                                                        "kovaSearchSkinEnabled": enabled
+                                                    }),
+                                                );
+                                                broadcast_search_prefs(&app_msg, &st);
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if msg_type == "kova-selection-action" {
                                 let tid = app_msg
                                     .try_state::<AppState>()
                                     .and_then(|st| resolve_tab_id_for_wv(&st, &lbl_msg))
@@ -2079,12 +2180,7 @@ pub fn ensure_prewarmed_pool(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let target_pool = state
-        .performance_mode
-        .lock()
-        .ok()
-        .map(|m| if m.as_str() == "ultra_low_ram" { 1 } else { 2 })
-        .unwrap_or(2);
+    let target_pool = 1usize;
 
     let ready_len = state
         .prewarmed_labels
@@ -3201,7 +3297,7 @@ pub fn emit_shield_stats_debounced(app: &AppHandle, state: &AppState) {
         .last_shield_emit
         .lock()
         .map(|mut last| {
-            if last.elapsed() >= Duration::from_millis(1500) {
+            if last.elapsed() >= Duration::from_millis(500) {
                 *last = Instant::now();
                 true
             } else {
@@ -3241,6 +3337,28 @@ pub fn emit_shield_stats_debounced(app: &AppHandle, state: &AppState) {
     );
 }
 
+pub fn resume_tab_if_suspended(app: &AppHandle, state: &AppState, tab_id: &str) {
+    if let Ok(mut inf) = state.suspend_in_flight.lock() {
+        inf.remove(tab_id);
+    }
+    if let Some(wv) = get_tab_webview(app, state, tab_id) {
+        #[cfg(target_os = "windows")]
+        {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+            use windows_core::Interface;
+            let _ = wv.with_webview(|pwv| unsafe {
+                if let Ok(core) = pwv.controller().CoreWebView2() {
+                    if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                        let _ = core3.Resume();
+                    }
+                }
+            });
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = wv;
+    }
+}
+
 pub fn sleep_tab(app: &AppHandle, state: &AppState, tab_id: &str) -> Result<bool, String> {
     let touches_split = state
         .split_view
@@ -3261,6 +3379,123 @@ pub fn sleep_tab(app: &AppHandle, state: &AppState, tab_id: &str) -> Result<bool
         == Some(tab_id);
     if is_active {
         return Ok(false);
+    }
+
+    let has_active_dl = state
+        .active_downloads
+        .lock()
+        .ok()
+        .map(|m| !m.is_empty())
+        .unwrap_or(false);
+    if has_active_dl {
+        return Ok(false);
+    }
+
+    let eligible = {
+        let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
+        let Some(tab) = tabs.get(tab_id) else {
+            return Ok(false);
+        };
+        !(tab.is_sleeping
+            || tab.is_pinned
+            || tab.is_loading
+            || is_internal_or_error_url(&tab.url)
+            || tab.is_playing_audio)
+    };
+    if !eligible {
+        return Ok(false);
+    }
+
+    if let Ok(inf) = state.suspend_in_flight.lock() {
+        if inf.contains(tab_id) {
+            return Ok(false);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Some(wv) = get_tab_webview(app, state, tab_id) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_3, ICoreWebView2_8};
+        use webview2_com::TrySuspendCompletedHandler;
+        use windows_core::{Interface, BOOL};
+
+        let app_cb = app.clone();
+        let tid_cb = tab_id.to_string();
+        if let Ok(mut inf) = state.suspend_in_flight.lock() {
+            inf.insert(tab_id.to_string());
+        }
+        let _ = wv.with_webview(move |pwv| unsafe {
+            let ctrl = pwv.controller();
+            let Ok(core) = ctrl.CoreWebView2() else {
+                if let Some(st) = app_cb.try_state::<AppState>() {
+                    if let Ok(mut inf) = st.suspend_in_flight.lock() {
+                        inf.remove(&tid_cb);
+                    }
+                }
+                return;
+            };
+            // Check live audio playback via ICoreWebView2_8 before suspending
+            if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+                let mut playing = BOOL(0);
+                if core8.IsDocumentPlayingAudio(&mut playing).is_err() || playing.as_bool() {
+                    if let Some(st) = app_cb.try_state::<AppState>() {
+                        if let Ok(mut inf) = st.suspend_in_flight.lock() {
+                            inf.remove(&tid_cb);
+                        }
+                    }
+                    return;
+                }
+            }
+            if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                let _ = ctrl.SetIsVisible(false);
+                let app_done = app_cb.clone();
+                let tid_done = tid_cb.clone();
+                let handler = TrySuspendCompletedHandler::create(Box::new(
+                    move |res, succeeded| {
+                        if let Some(st) = app_done.try_state::<AppState>() {
+                            if let Ok(mut inf) = st.suspend_in_flight.lock() {
+                                inf.remove(&tid_done);
+                            }
+                            let suspended = res.is_ok() && succeeded;
+                            if suspended {
+                                let still_active = st
+                                    .active_tab_id
+                                    .lock()
+                                    .ok()
+                                    .and_then(|g| g.clone())
+                                    .as_deref()
+                                    == Some(tid_done.as_str());
+                                if still_active {
+                                    resume_tab_if_suspended(&app_done, &st, &tid_done);
+                                    return Ok(());
+                                }
+                                if let Ok(mut tabs) = st.tabs.lock() {
+                                    if let Some(tab) = tabs.get_mut(&tid_done) {
+                                        tab.is_sleeping = true;
+                                        tab.is_loading = false;
+                                        emit_tab_updated(&app_done, tab);
+                                    }
+                                }
+                                let _ = app_done.emit_to(
+                                    "main",
+                                    "tab-sleep-changed",
+                                    TabSleepPayload {
+                                        tab_id: tid_done.clone(),
+                                        is_sleeping: true,
+                                    },
+                                );
+                            }
+                        }
+                        Ok(())
+                    },
+                ));
+                let _ = core3.TrySuspend(&handler);
+            } else if let Some(st) = app_cb.try_state::<AppState>() {
+                if let Ok(mut inf) = st.suspend_in_flight.lock() {
+                    inf.remove(&tid_cb);
+                }
+            }
+        });
+        return Ok(true);
     }
 
     let updated = {

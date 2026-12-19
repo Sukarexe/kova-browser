@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -8,7 +8,7 @@ use crate::db::{spawn_db_writer, Database, DbWriteOp};
 use crate::kova_shield::KovaShield;
 use crate::models::{
     AgentBridgeStatus, ChromeLayout, DownloadItem, ExtensionItem, TabHistoryEntry, TabRecord,
-    UserscriptItem, ViewportBounds,
+    UserscriptItem, ViewportBounds, YouTubeFastPrefs,
 };
 use crate::window_win32;
 
@@ -62,6 +62,10 @@ pub struct AppState {
     pub privacy_blur: Arc<Mutex<bool>>,
     pub performance_mode: Arc<Mutex<String>>,
     pub hibernation_minutes: Arc<Mutex<u64>>,
+    pub yt_prefs: Arc<Mutex<YouTubeFastPrefs>>,
+    pub search_skin_enabled: Arc<AtomicBool>,
+    pub kova_finish: Arc<Mutex<String>>,
+    pub suspend_in_flight: Arc<Mutex<HashSet<String>>>,
     pub pending_launch_urls: Arc<Mutex<Vec<String>>>,
     pub active_downloads: Arc<Mutex<HashMap<String, DownloadItem>>>,
     #[cfg(target_os = "windows")]
@@ -111,9 +115,25 @@ impl AppState {
         };
 
         let hibernation_minutes = db
-            .get_setting("hibernationMinutes")?
+            .get_setting("tabSleepMinutes")?
+            .or_else(|| db.get_setting("hibernationMinutes").ok().flatten())
             .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(10);
+            .unwrap_or(5);
+
+        let yt_prefs: YouTubeFastPrefs = db
+            .get_setting("ytPrefs")?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+
+        let search_skin_enabled = db
+            .get_setting("kovaSearchSkinEnabled")?
+            .map(|v| v != "false")
+            .unwrap_or(true);
+
+        let kova_finish = db
+            .get_setting("kovaFinish")?
+            .filter(|v| matches!(v.as_str(), "ember" | "titanium" | "sage"))
+            .unwrap_or_else(|| "ember".to_string());
 
         let layout_mode = db
             .get_setting("layoutMode")?
@@ -250,6 +270,10 @@ impl AppState {
             privacy_blur: Arc::new(Mutex::new(false)),
             performance_mode: Arc::new(Mutex::new(performance_mode)),
             hibernation_minutes: Arc::new(Mutex::new(hibernation_minutes)),
+            yt_prefs: Arc::new(Mutex::new(yt_prefs)),
+            search_skin_enabled: Arc::new(AtomicBool::new(search_skin_enabled)),
+            kova_finish: Arc::new(Mutex::new(kova_finish)),
+            suspend_in_flight: Arc::new(Mutex::new(HashSet::new())),
             pending_launch_urls: Arc::new(Mutex::new(Vec::new())),
             active_downloads: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(target_os = "windows")]
@@ -311,7 +335,7 @@ impl AppState {
         };
         let base = match mode {
             "compact" | "vertical" => 38.0,
-            _ => 76.0,
+            _ => 78.0,
         };
         let find_h = if find_open { 36.0 } else { 0.0 };
         let split_h = if split_open { 28.0 } else { 0.0 };

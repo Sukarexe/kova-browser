@@ -26,6 +26,7 @@ import type {
   AgentBridgeStatus,
   AgentBridgeTestResult,
   DefaultBrowserStatus,
+  KovaFinish,
   LayoutMode,
   SearchEngineId,
   SurfaceMode,
@@ -57,6 +58,17 @@ export const SettingsModal: React.FC = () => {
   const setSurfaceMode = useKovaStore((s) => s.setSurfaceMode);
   const setLayoutMode = useKovaStore((s) => s.setLayoutMode);
   const setSearchEngine = useKovaStore((s) => s.setSearchEngine);
+  const kovaFinish = useKovaStore((s) => s.kovaFinish);
+  const setKovaFinish = useKovaStore((s) => s.setKovaFinish);
+  const grainEnabled = useKovaStore((s) => s.grainEnabled);
+  const setGrainEnabled = useKovaStore((s) => s.setGrainEnabled);
+  const kovaSearchSkinEnabled = useKovaStore((s) => s.kovaSearchSkinEnabled);
+  const setKovaSearchSkinEnabled = useKovaStore((s) => s.setKovaSearchSkinEnabled);
+  const tabSleepMinutes = useKovaStore((s) => s.tabSleepMinutes);
+  const setTabSleepMinutes = useKovaStore((s) => s.setTabSleepMinutes);
+  const ytPrefs = useKovaStore((s) => s.ytPrefs);
+  const setYtPrefs = useKovaStore((s) => s.setYtPrefs);
+  const clearFaviconCache = useKovaStore((s) => s.clearFaviconCache);
 
   const perfStats = useKovaStore((s) => s.perfStats);
   const refreshPerfStats = useKovaStore((s) => s.refreshPerfStats);
@@ -335,12 +347,130 @@ export const SettingsModal: React.FC = () => {
                     ))}
                   </div>
                 </section>
+
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      YouTube Fast-Start &amp; Auto-Sleep
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setYtPrefs({ ...ytPrefs, enabled: !ytPrefs.enabled })}
+                      className={`h-7 px-3 rounded-lg text-[11.5px] font-medium cursor-pointer ${
+                        ytPrefs.enabled
+                          ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                          : "bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {ytPrefs.enabled ? "Fast-Start ON" : "Fast-Start OFF"}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px]">
+                    {(
+                      [
+                        ["preferFastCodec", "Prefer VP9/H.264 Codec"],
+                        ["disableHoverPreviews", "Disable Hover Previews"],
+                        ["disableAmbientMode", "Disable Ambient Mode"],
+                        ["autoSkipAds", "Safe Residual Ad Skip"],
+                        ["hoverPrefetch", "Hover Watch Prefetch"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label
+                        key={key}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer"
+                      >
+                        <span className="text-[var(--text-primary)]">{label}</span>
+                        <input
+                          type="checkbox"
+                          checked={ytPrefs[key]}
+                          onChange={(e) => setYtPrefs({ ...ytPrefs, [key]: e.target.checked })}
+                          className="accent-[var(--accent)] cursor-pointer"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[12px] text-[var(--text-secondary)]">
+                      Auto-Sleep Inactive Tabs
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[0, 2, 5, 10, 15].map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => setTabSleepMinutes(mins)}
+                          className={`h-7 px-2.5 rounded-lg border text-[11.5px] font-mono cursor-pointer ${
+                            tabSleepMinutes === mins
+                              ? "bg-[var(--bg-hover)] border-[var(--accent-border)] text-[var(--text-primary)]"
+                              : "bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {mins === 0 ? "Off" : `${mins}m`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </section>
               </>
             )}
 
             {/* APPEARANCE TAB */}
             {activeTab === "appearance" && (
               <>
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                    Hardware Finish
+                  </h3>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {(
+                      [
+                        { id: "ember", label: "Signal Ember", color: "#e85d2a" },
+                        { id: "titanium", label: "Titanium", color: "#d4d8e1" },
+                        { id: "sage", label: "Alpine Sage", color: "#5fa37d" },
+                      ] as { id: KovaFinish; label: string; color: string }[]
+                    ).map((sw) => (
+                      <button
+                        key={sw.id}
+                        type="button"
+                        onClick={() => setKovaFinish(sw.id)}
+                        className={`p-3 rounded-xl border flex items-center gap-2.5 cursor-pointer ${
+                          kovaFinish === sw.id
+                            ? "bg-[var(--bg-hover)] border-[var(--accent-border)]"
+                            : "bg-[var(--bg-surface)] border-[var(--border-hairline)]"
+                        }`}
+                      >
+                        <span
+                          style={{ backgroundColor: sw.color }}
+                          className="w-4 h-4 rounded-full border border-white/20 shrink-0"
+                        />
+                        <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                          {sw.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[12px]">
+                    <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer">
+                      <span className="text-[var(--text-primary)]">Kova Search Skin over Google</span>
+                      <input
+                        type="checkbox"
+                        checked={kovaSearchSkinEnabled}
+                        onChange={(e) => setKovaSearchSkinEnabled(e.target.checked)}
+                        className="accent-[var(--accent)] cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer">
+                      <span className="text-[var(--text-primary)]">Subtle Surface Grain</span>
+                      <input
+                        type="checkbox"
+                        checked={grainEnabled}
+                        onChange={(e) => setGrainEnabled(e.target.checked)}
+                        className="accent-[var(--accent)] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </section>
+
                 <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
                   <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                     Color Theme
@@ -358,10 +488,10 @@ export const SettingsModal: React.FC = () => {
                         }`}
                       >
                         <div className="text-[13px] font-semibold text-[var(--text-primary)] capitalize">
-                          {t === "dark" ? "Obsidian Dark" : "Porcelain Light"}
+                          {t === "dark" ? "Machined Obsidian" : "Porcelain Light"}
                         </div>
                         <div className="text-[11px] text-[var(--text-secondary)]">
-                          {t === "dark" ? "#0b0c0f flagship obsidian" : "#f2f3f6 clean light"}
+                          {t === "dark" ? "#101114 anodized warm dark" : "#f5f6f8 clean light"}
                         </div>
                       </button>
                     ))}
@@ -417,7 +547,7 @@ export const SettingsModal: React.FC = () => {
                     {(
                       [
                         { id: "compact", title: "Compact (38px)" },
-                        { id: "separate", title: "Separate (72px)" },
+                        { id: "separate", title: "Separate (78px)" },
                         { id: "vertical", title: "Vertical Sidebar" },
                       ] as { id: LayoutMode; title: string }[]
                     ).map((l) => (
@@ -470,6 +600,16 @@ export const SettingsModal: React.FC = () => {
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${syncingShield ? "animate-spin" : ""}`} />
                       Sync Lists
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await clearFaviconCache();
+                        showToast("Cleared cached favicons", "success");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Clear Favicons
                     </button>
                     <button
                       type="button"

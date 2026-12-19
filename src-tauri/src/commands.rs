@@ -11,6 +11,7 @@ use crate::ai_agent;
 use crate::db::DbWriteOp;
 use crate::default_browser;
 use crate::extensions;
+use crate::favicon_cache;
 use crate::kova_shield::KovaShield;
 use crate::migrator;
 use crate::models::{
@@ -20,7 +21,7 @@ use crate::models::{
     HistoryItem, OmniboxSuggestion, PasswordCsvImportResult, PerformanceStats, QuickNote,
     ScreenshotResult, SearchEngineItem, ShieldStatus, ShieldTabReport, SplitViewState, TabGroup,
     TabHistoryEntry, TabRecord, TabSleepPayload, UserscriptItem, ViewportBounds, Workspace,
-    YouTubeContext,
+    YouTubeContext, YouTubeFastPrefs,
 };
 use crate::state::AppState;
 use crate::webview_manager;
@@ -538,6 +539,8 @@ pub async fn activate_tab(
             &bounds,
             is_private,
         )?;
+    } else if target_url != "kova://start" {
+        webview_manager::resume_tab_if_suspended(&app, &state, &tab_id);
     }
 
     if was_sleeping {
@@ -1511,4 +1514,98 @@ pub fn toggle_privacy_blur(
 ) -> Result<bool, String> {
     ai_agent::set_privacy_blur_internal(&app, &state, enabled);
     Ok(enabled)
+}
+
+// =============================================================================
+// v2.0.5: YouTube Fast-Start, Kova Search Skin, Finish Swatches & Favicon Cache
+// =============================================================================
+
+#[tauri::command]
+pub fn get_yt_fast_prefs(state: State<'_, AppState>) -> Result<YouTubeFastPrefs, String> {
+    state.yt_prefs.lock().map(|g| g.clone()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_yt_fast_prefs(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    prefs: YouTubeFastPrefs,
+) -> Result<(), String> {
+    let serialized = serde_json::to_string(&prefs).map_err(|e| e.to_string())?;
+    {
+        let mut g = state.yt_prefs.lock().map_err(|e| e.to_string())?;
+        *g = prefs;
+    }
+    state.enqueue_db_write(DbWriteOp::SetSetting {
+        key: "ytPrefs".to_string(),
+        value: serialized,
+    });
+    webview_manager::broadcast_yt_prefs(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_kova_search_skin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.search_skin_enabled.store(enabled, Ordering::Release);
+    state.enqueue_db_write(DbWriteOp::SetSetting {
+        key: "kovaSearchSkinEnabled".to_string(),
+        value: if enabled { "true".to_string() } else { "false".to_string() },
+    });
+    webview_manager::broadcast_search_prefs(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_kova_finish(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    finish: String,
+) -> Result<(), String> {
+    let norm = match finish.as_str() {
+        "titanium" => "titanium",
+        "sage" => "sage",
+        _ => "ember",
+    };
+    {
+        let mut g = state.kova_finish.lock().map_err(|e| e.to_string())?;
+        *g = norm.to_string();
+    }
+    state.enqueue_db_write(DbWriteOp::SetSetting {
+        key: "kovaFinish".to_string(),
+        value: norm.to_string(),
+    });
+    webview_manager::broadcast_search_prefs(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_tab_sleep_minutes(state: State<'_, AppState>, minutes: u64) -> Result<(), String> {
+    {
+        let mut g = state.hibernation_minutes.lock().map_err(|e| e.to_string())?;
+        *g = minutes;
+    }
+    state.enqueue_db_write(DbWriteOp::SetSetting {
+        key: "tabSleepMinutes".to_string(),
+        value: minutes.to_string(),
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_cached_favicon(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<Option<String>, String> {
+    let dir = state.app_data_dir.clone();
+    let db = state.db.clone();
+    favicon_cache::get_or_fetch_favicon_data_uri(&dir, &db, &url).await
+}
+
+#[tauri::command]
+pub fn clear_favicon_cache(state: State<'_, AppState>) -> Result<(), String> {
+    favicon_cache::clear_all_cached_favicons(&state.app_data_dir, &state.db)
 }

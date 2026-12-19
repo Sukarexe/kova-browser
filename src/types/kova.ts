@@ -3,6 +3,16 @@ export type ThemeMode = "dark" | "light";
 export type SurfaceMode = "solid" | "glass";
 export type SearchEngineId = "google" | "youtube" | "github" | "duckduckgo";
 export type PerformanceMode = "ultra_low_ram" | "balanced" | "max_speed";
+export type KovaFinish = "ember" | "titanium" | "sage";
+
+export interface YouTubeFastPrefs {
+  enabled: boolean;
+  preferFastCodec: boolean;
+  disableHoverPreviews: boolean;
+  disableAmbientMode: boolean;
+  autoSkipAds: boolean;
+  hoverPrefetch: boolean;
+}
 
 export interface Workspace {
   id: string;

@@ -204,6 +204,13 @@ impl Database {
                     content TEXT NOT NULL,
                     updated_at INTEGER NOT NULL DEFAULT 0
                 );
+
+                CREATE TABLE IF NOT EXISTS favicon_cache (
+                    origin TEXT PRIMARY KEY,
+                    file_path TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    fetched_at INTEGER NOT NULL
+                );
                 ",
             )
             .map_err(|e| format!("Failed creating SQLite schema: {e}"))?;
@@ -327,6 +334,9 @@ impl Database {
             ("searchEngine", "google"),
             ("shieldEnabled", "true"),
             ("hibernationMinutes", "10"),
+            ("tabSleepMinutes", "5"),
+            ("kovaSearchSkinEnabled", "true"),
+            ("kovaFinish", "ember"),
         ];
         for (k, v) in defaults_settings {
             self.conn
@@ -337,6 +347,44 @@ impl Database {
                 .map_err(|e| e.to_string())?;
         }
 
+        Ok(())
+    }
+
+    pub fn get_favicon_cache_entry(
+        &self,
+        origin: &str,
+    ) -> Result<Option<(String, String, i64)>, String> {
+        self.conn
+            .query_row(
+                "SELECT file_path, mime_type, fetched_at FROM favicon_cache WHERE origin = ?1",
+                params![origin],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn upsert_favicon_cache_entry(
+        &self,
+        origin: &str,
+        file_path: &str,
+        mime_type: &str,
+        fetched_at: i64,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO favicon_cache (origin, file_path, mime_type, fetched_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(origin) DO UPDATE SET file_path = excluded.file_path, mime_type = excluded.mime_type, fetched_at = excluded.fetched_at",
+                params![origin, file_path, mime_type, fetched_at],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_favicon_cache(&self) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM favicon_cache", [])
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 

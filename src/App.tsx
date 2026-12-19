@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Columns2, Eye, FolderOpen, X } from "lucide-react";
 import { useKovaStore } from "./store/useKovaStore";
@@ -9,15 +9,35 @@ import { OverflowMenu } from "./components/chrome/OverflowMenu";
 import { StartPage } from "./components/startpage/StartPage";
 import { KovaAiPanel } from "./components/ai/KovaAiPanel";
 import { AiConfirmationModal } from "./components/ai/AiConfirmationModal";
-import { ShieldPopover } from "./components/overlays/ShieldPopover";
-import { CommandPalette } from "./components/overlays/CommandPalette";
-import { DownloadsPopover } from "./components/overlays/DownloadsPopover";
-import { NotesPopover } from "./components/overlays/NotesPopover";
-import { BookmarksHistoryModal } from "./components/overlays/BookmarksHistoryModal";
 import { FindBar } from "./components/overlays/FindBar";
 import { ContextMenu } from "./components/overlays/ContextMenu";
-import { BraveMigratorModal } from "./components/overlays/BraveMigratorModal";
-import { SettingsModal } from "./components/settings/SettingsModal";
+
+// Code-split heavy overlays so initial Start Page paints with minimal JS
+const ShieldPopover = lazy(() =>
+  import("./components/overlays/ShieldPopover").then((m) => ({ default: m.ShieldPopover }))
+);
+const CommandPalette = lazy(() =>
+  import("./components/overlays/CommandPalette").then((m) => ({ default: m.CommandPalette }))
+);
+const DownloadsPopover = lazy(() =>
+  import("./components/overlays/DownloadsPopover").then((m) => ({ default: m.DownloadsPopover }))
+);
+const NotesPopover = lazy(() =>
+  import("./components/overlays/NotesPopover").then((m) => ({ default: m.NotesPopover }))
+);
+const BookmarksHistoryModal = lazy(() =>
+  import("./components/overlays/BookmarksHistoryModal").then((m) => ({
+    default: m.BookmarksHistoryModal,
+  }))
+);
+const BraveMigratorModal = lazy(() =>
+  import("./components/overlays/BraveMigratorModal").then((m) => ({
+    default: m.BraveMigratorModal,
+  }))
+);
+const SettingsModal = lazy(() =>
+  import("./components/settings/SettingsModal").then((m) => ({ default: m.SettingsModal }))
+);
 
 export function App() {
   useShortcuts();
@@ -263,15 +283,17 @@ export function App() {
         {!isHtmlFullscreen && <KovaAiPanel />}
       </div>
 
-      {/* Anchored Popovers & Global Modals */}
+      {/* Anchored Popovers & Lazy-Loaded Global Modals */}
       <OverflowMenu />
-      <ShieldPopover />
-      <DownloadsPopover />
-      <NotesPopover />
-      <CommandPalette />
-      <BookmarksHistoryModal />
-      <BraveMigratorModal />
-      <SettingsModal />
+      <Suspense fallback={null}>
+        {shieldOpen && <ShieldPopover />}
+        {downloadsOpen && <DownloadsPopover />}
+        {notesOpen && <NotesPopover />}
+        {commandPaletteOpen && <CommandPalette />}
+        {(bookmarksOpen || historyOpen) && <BookmarksHistoryModal />}
+        {migratorOpen && <BraveMigratorModal />}
+        {settingsOpen && <SettingsModal />}
+      </Suspense>
       <ContextMenu />
       <AiConfirmationModal />
 

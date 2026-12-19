@@ -17,10 +17,10 @@ export const WindowControls: React.FC = () => {
         type="button"
         data-no-drag="true"
         onMouseDown={stopDrag}
-        onClick={() => invoke("win_minimize").catch(() => {})}
+        onClick={() => invoke("win_minimize").catch((e) => console.error("[Kova][win] min:", e))}
         title="Minimize"
         aria-label="Minimize window"
-        className="w-10 h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+        className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] kova-micro cursor-pointer"
       >
         <Minus className="w-3.5 h-3.5" strokeWidth={1.6} />
       </button>
@@ -28,10 +28,12 @@ export const WindowControls: React.FC = () => {
         type="button"
         data-no-drag="true"
         onMouseDown={stopDrag}
-        onClick={() => invoke("win_toggle_maximize").catch(() => {})}
+        onClick={() =>
+          invoke("win_toggle_maximize").catch((e) => console.error("[Kova][win] max:", e))
+        }
         title="Maximize / Restore"
         aria-label="Maximize or restore window"
-        className="w-10 h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+        className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] kova-micro cursor-pointer"
       >
         <Square className="w-3 h-3" strokeWidth={1.6} />
       </button>
@@ -39,12 +41,12 @@ export const WindowControls: React.FC = () => {
         type="button"
         data-no-drag="true"
         onMouseDown={stopDrag}
-        onClick={() => invoke("win_close").catch(() => {})}
+        onClick={() => invoke("win_close").catch((e) => console.error("[Kova][win] close:", e))}
         title="Close Kova"
         aria-label="Close window"
-        className="w-10 h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-[#dc2626] transition-colors cursor-pointer"
+        className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-[#c44343] kova-micro cursor-pointer"
       >
-        <X className="w-3.5 h-3.5" strokeWidth={1.7} />
+        <X className="w-3.5 h-3.5" strokeWidth={1.65} />
       </button>
     </div>
   );

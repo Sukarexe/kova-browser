@@ -1,65 +1,123 @@
-/* Kova Browser v2.0.4 — Flagship Obsidian Graphite & Porcelain Design Tokens */
+/* Kova Browser v2.0.5 — Machined Obsidian + Signal Ember Design Tokens */
+
+:root,
+[data-kova-finish="ember"] {
+  --accent: #e85d2a;
+  --accent-hover: #f46b38;
+  --accent-ink: #ffffff;
+}
+
+[data-kova-finish="titanium"] {
+  --accent: #d4d8e1;
+  --accent-hover: #e8ebf2;
+  --accent-ink: #0f1013;
+}
+
+[data-kova-finish="sage"] {
+  --accent: #5fa37d;
+  --accent-hover: #70b48e;
+  --accent-ink: #0c1610;
+}
+
 :root,
 [data-theme="dark"] {
+  /* Anodized Warm Obsidian Surfaces */
+  --bg-canvas: #101114;
+  --bg-deck: #14151a;
+  --bg-well: #0d0e11;
   --bg-chrome: #14151a;
-  --bg-surface: #191b22;
-  --bg-hover: #20232b;
-  --bg-elevated: #14151a;
-  --bg-input: #16171d;
-  --bg-start: #0d0e11;
-  --bg-tab-active: #1b1d24;
-  --bg-popover: rgba(20, 21, 26, 0.95);
-  --bg-tile: #16181e;
-  --bg-tile-hover: #1f222b;
-  --border-hairline: rgba(255, 255, 255, 0.065);
-  --border-strong: rgba(255, 255, 255, 0.13);
-  --border-focus: rgba(255, 255, 255, 0.22);
+  --bg-start: #101114;
+  --bg-surface: #181920;
+  --bg-surface-elevated: #1e2028;
+  --bg-elevated: #181920;
+  --bg-input: #0d0e11;
+  --bg-tab-active: #181920;
+  --bg-popover: rgba(20, 21, 26, 0.96);
+  --bg-tile: #17181f;
+  --bg-tile-hover: #1f212a;
+  --bg-hover: #242731;
+  --bg-active: #2b2e3a;
+
+  /* Hairlines & Tactile Bevels */
+  --border-hairline: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-focus: color-mix(in srgb, var(--accent) 55%, transparent);
   --border-popover: rgba(255, 255, 255, 0.09);
-  --text-primary: #f0f2f5;
-  --text-secondary: #969ca8;
-  --text-tile-label: #a3a9b5;
-  --text-muted: #5e6470;
-  --accent: #3b82f6;
-  --accent-hover: #60a5fa;
-  --accent-soft: rgba(255, 255, 255, 0.07);
-  --shield-green: #22c55e;
-  --shield-soft: rgba(255, 255, 255, 0.05);
-  --danger: #ef4444;
-  --danger-soft: rgba(239, 68, 68, 0.15);
-  --warning: #f59e0b;
-  --shadow-popover: 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.09);
-  --shadow-tab: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --bevel-top: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  --bevel-well: inset 0 1px 2px rgba(0, 0, 0, 0.48);
+
+  /* Elevation Shadows */
+  --shadow-raised: 0 8px 24px -8px rgba(0, 0, 0, 0.58), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-tile: 0 6px 16px -6px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 24px 60px -14px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --shadow-tab: var(--bevel-top);
+
+  /* Derived Accent Tokens */
+  --accent-wash: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 55%, transparent);
+  --accent-soft: var(--accent-wash);
+
+  /* Text Hierarchy */
+  --text-primary: #f1f2f5;
+  --text-secondary: #9a9fab;
+  --text-tile-label: #8b919e;
+  --text-muted: #616774;
+  --text-dim: #464b56;
+
+  /* Status (restrained) */
+  --status-ok: #5fa37d;
+  --status-warn: #d89b3c;
+  --status-danger: #d95c5c;
+  --shield-green: #5fa37d;
+  --shield-soft: rgba(95, 163, 125, 0.12);
+  --danger: #d95c5c;
+  --danger-soft: rgba(217, 92, 92, 0.14);
+  --warning: #d89b3c;
+
+  /* Typography */
+  --font-ui: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", "IBM Plex Sans Arabic", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  /* High-Refresh Motion (GPU-composited only: transform / opacity) */
+  --ease-machined: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-snap: 120ms;
+  --dur-panel: 160ms;
+
+  /* Exact Chrome Height Budget (synchronized with Rust min_chrome_height = 78.0) */
+  --chrome-tabbar-h: 38px;
+  --chrome-toolbar-h: 40px;
+  --chrome-total-h: 78px;
 }
 
 [data-theme="light"] {
-  --bg-chrome: #f0f1f4;
-  --bg-surface: #ffffff;
-  --bg-hover: #e5e7ed;
-  --bg-elevated: #ffffff;
-  --bg-input: #e7e9ef;
+  --bg-canvas: #f5f6f8;
+  --bg-deck: #eaecf0;
+  --bg-well: #e6e8ed;
+  --bg-chrome: #eaecf0;
   --bg-start: #f5f6f8;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f8f9fb;
+  --bg-elevated: #ffffff;
+  --bg-input: #eceef2;
   --bg-tab-active: #ffffff;
   --bg-popover: rgba(255, 255, 255, 0.96);
   --bg-tile: #ffffff;
-  --bg-tile-hover: #eceef3;
-  --border-hairline: rgba(0, 0, 0, 0.075);
-  --border-strong: rgba(0, 0, 0, 0.14);
-  --border-focus: rgba(0, 0, 0, 0.24);
+  --bg-tile-hover: #f0f2f6;
+  --bg-hover: #e3e6ec;
+  --bg-active: #d9dde5;
+  --border-hairline: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.15);
   --border-popover: rgba(0, 0, 0, 0.09);
+  --bevel-top: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --bevel-well: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow-raised: 0 6px 20px -8px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-tile: 0 4px 14px -6px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-popover: 0 18px 46px -12px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.08);
   --text-primary: #111318;
   --text-secondary: #5c6370;
   --text-tile-label: #4b5563;
-  --text-muted: #8a909e;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-soft: rgba(0, 0, 0, 0.06);
-  --shield-green: #16a34a;
-  --shield-soft: rgba(0, 0, 0, 0.04);
-  --danger: #dc2626;
-  --danger-soft: rgba(220, 38, 38, 0.12);
-  --warning: #d97706;
-  --shadow-popover: 0 16px 38px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
-  --shadow-tab: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --text-muted: #7f8694;
+  --text-dim: #9ba2b0;
 }
 
 /* Solid (No Glass) Default — Opaque Chrome with Zero Desktop Bleed-Through */
@@ -79,5 +137,5 @@
 }
 
 [data-surface="glass"][data-theme="light"] {
-  --chrome-bg-effective: rgba(240, 241, 244, 0.88);
+  --chrome-bg-effective: rgba(234, 236, 240, 0.88);
 }

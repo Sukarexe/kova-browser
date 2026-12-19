@@ -433,3 +433,52 @@ pub struct SearchEngineItem {
     pub name: String,
     pub url_template: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YouTubeFastPrefs {
+    pub enabled: bool,
+    pub prefer_fast_codec: bool,
+    pub disable_hover_previews: bool,
+    pub disable_ambient_mode: bool,
+    pub auto_skip_ads: bool,
+    pub hover_prefetch: bool,
+}
+
+impl Default for YouTubeFastPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            prefer_fast_codec: true,
+            disable_hover_previews: true,
+            disable_ambient_mode: true,
+            auto_skip_ads: true,
+            hover_prefetch: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSkinPrefs {
+    pub enabled: bool,
+    pub finish: String,
+    pub accent: String,
+    pub accent_ink: String,
+}
+
+impl SearchSkinPrefs {
+    pub fn from_finish(enabled: bool, finish: &str) -> Self {
+        let (norm, accent, ink) = match finish {
+            "titanium" => ("titanium", "#d4d8e1", "#0f1013"),
+            "sage" => ("sage", "#5fa37d", "#0c1610"),
+            _ => ("ember", "#e85d2a", "#ffffff"),
+        };
+        Self {
+            enabled,
+            finish: norm.to_string(),
+            accent: accent.to_string(),
+            accent_ink: ink.to_string(),
+        }
+    }
+}
