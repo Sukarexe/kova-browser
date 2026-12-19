@@ -1,10 +1,10 @@
-/* Kova Browser v2.0.5 — Machined Obsidian + Signal Ember Design Tokens */
+/* Kova Browser — Machined Obsidian + Sky Blue Design Tokens */
 
 :root,
-[data-kova-finish="ember"] {
-  --accent: #e85d2a;
-  --accent-hover: #f46b38;
-  --accent-ink: #ffffff;
+[data-kova-finish="sky"] {
+  --accent: #38bdf8;
+  --accent-hover: #5cc8ff;
+  --accent-ink: #08131a;
 }
 
 [data-kova-finish="titanium"] {

@@ -336,7 +336,7 @@ impl Database {
             ("hibernationMinutes", "10"),
             ("tabSleepMinutes", "5"),
             ("kovaSearchSkinEnabled", "true"),
-            ("kovaFinish", "ember"),
+            ("kovaFinish", "sky"),
         ];
         for (k, v) in defaults_settings {
             self.conn

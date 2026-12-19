@@ -132,8 +132,8 @@ impl AppState {
 
         let kova_finish = db
             .get_setting("kovaFinish")?
-            .filter(|v| matches!(v.as_str(), "ember" | "titanium" | "sage"))
-            .unwrap_or_else(|| "ember".to_string());
+            .filter(|v| matches!(v.as_str(), "sky" | "titanium" | "sage"))
+            .unwrap_or_else(|| "sky".to_string());
 
         let layout_mode = db
             .get_setting("layoutMode")?

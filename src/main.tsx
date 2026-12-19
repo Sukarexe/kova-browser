@@ -13,14 +13,14 @@ import App from "./App";
 try {
   const savedFinish = localStorage.getItem("kova-finish");
   const finish =
-    savedFinish === "titanium" || savedFinish === "sage" || savedFinish === "ember"
+    savedFinish === "titanium" || savedFinish === "sage" || savedFinish === "sky"
       ? savedFinish
-      : "ember";
+      : "sky";
   document.documentElement.setAttribute("data-kova-finish", finish);
   const savedGrain = localStorage.getItem("kova-grain");
   document.documentElement.setAttribute("data-kova-grain", savedGrain === "off" ? "off" : "on");
 } catch {
-  document.documentElement.setAttribute("data-kova-finish", "ember");
+  document.documentElement.setAttribute("data-kova-finish", "sky");
   document.documentElement.setAttribute("data-kova-grain", "on");
 }
 

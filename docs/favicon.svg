@@ -2,5 +2,5 @@
   <rect x="2" y="2" width="60" height="60" rx="15" fill="#181920" stroke="rgba(255,255,255,0.12)" stroke-width="1.5"/>
   <path d="M18.5 16H25.5V48H18.5V16Z" fill="#f1f2f5"/>
   <path d="M25.5 32L40.5 16H48.5L33.5 32L48.5 48H40.5L25.5 32Z" fill="#b4bac7"/>
-  <path d="M33.5 32L48.5 16H42L27.5 31.4L33.5 32Z" fill="#e85d2a"/>
+  <path d="M33.5 32L48.5 16H42L27.5 31.4L33.5 32Z" fill="#38bdf8"/>
 </svg>

@@ -424,7 +424,7 @@ export const SettingsModal: React.FC = () => {
                   <div className="grid grid-cols-3 gap-2.5">
                     {(
                       [
-                        { id: "ember", label: "Signal Ember", color: "#e85d2a" },
+                        { id: "sky", label: "Sky Blue", color: "#38bdf8" },
                         { id: "titanium", label: "Titanium", color: "#d4d8e1" },
                         { id: "sage", label: "Alpine Sage", color: "#5fa37d" },
                       ] as { id: KovaFinish; label: string; color: string }[]

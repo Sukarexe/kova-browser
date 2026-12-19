@@ -472,7 +472,7 @@ impl SearchSkinPrefs {
         let (norm, accent, ink) = match finish {
             "titanium" => ("titanium", "#d4d8e1", "#0f1013"),
             "sage" => ("sage", "#5fa37d", "#0c1610"),
-            _ => ("ember", "#e85d2a", "#ffffff"),
+            _ => ("sky", "#38bdf8", "#08131a"),
         };
         Self {
             enabled,

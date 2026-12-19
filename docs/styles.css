@@ -1,5 +1,5 @@
 /* Kova Browser — Official Landing Page
- * Design System: Machined Obsidian + Signal Ember
+ * Design System: Machined Obsidian + Sky Blue
  * Pure static CSS · Logical properties for EN (LTR) / Arabic (RTL) parity
  */
 
@@ -23,12 +23,12 @@
   --text-secondary: #9a9fab;
   --text-muted: #616774;
 
-  /* Single Accent (<5% surface budget): Signal Ember */
-  --accent: #e85d2a;
-  --accent-hover: #f46b38;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(232, 93, 42, 0.12);
-  --accent-border: rgba(232, 93, 42, 0.42);
+  /* Single Accent (<5% surface budget): Machined Sky Blue */
+  --accent: #38bdf8;
+  --accent-hover: #5cc8ff;
+  --accent-ink: #08131a;
+  --accent-soft: rgba(56, 189, 248, 0.13);
+  --accent-border: color-mix(in srgb, var(--accent) 55%, transparent);
 
   /* Neutral Status (used sparingly inside browser mockup & specs) */
   --status-ok: #5fa37d;
@@ -348,7 +348,7 @@ svg {
   inset: 0;
   pointer-events: none;
   background: radial-gradient(ellipse 68% 50% at 50% -6%, rgba(255, 255, 255, 0.045), transparent 70%),
-    radial-gradient(ellipse 46% 36% at 50% 4%, rgba(232, 93, 42, 0.05), transparent 72%);
+    radial-gradient(ellipse 46% 36% at 50% 4%, rgba(56, 189, 248, 0.055), transparent 72%);
 }
 
 /* Faint masked 24px geometric dot grid */
@@ -448,7 +448,7 @@ svg {
   font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 10px 26px -10px rgba(232, 93, 42, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 10px 26px -10px rgba(56, 189, 248, 0.42);
   transition: background-color 140ms var(--ease), transform 120ms var(--ease);
 }
 
@@ -467,11 +467,11 @@ svg {
   height: 22px;
   padding-inline: 7px;
   border-radius: 6px;
-  background-color: rgba(0, 0, 0, 0.24);
+  background-color: rgba(8, 19, 26, 0.16);
   font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.92);
+  font-weight: 600;
+  color: #08131a;
   direction: ltr;
   unicode-bidi: isolate;
 }
@@ -1019,7 +1019,7 @@ svg {
 
 .mock-skin-btn.is-active {
   background-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
 }
 
 .mock-serp-results {
@@ -1450,7 +1450,7 @@ svg {
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
-  color: #ffb296;
+  color: #7dd3fc;
   direction: ltr;
   unicode-bidi: isolate;
 }

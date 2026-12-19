@@ -1568,7 +1568,7 @@ pub fn set_kova_finish(
     let norm = match finish.as_str() {
         "titanium" => "titanium",
         "sage" => "sage",
-        _ => "ember",
+        _ => "sky",
     };
     {
         let mut g = state.kova_finish.lock().map_err(|e| e.to_string())?;

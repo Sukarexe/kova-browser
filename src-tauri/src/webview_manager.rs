@@ -185,7 +185,7 @@ fn build_boot_prefs_js(state: &AppState) -> String {
         .kova_finish
         .lock()
         .map(|g| g.clone())
-        .unwrap_or_else(|_| "ember".to_string());
+        .unwrap_or_else(|_| "sky".to_string());
     let skin = SearchSkinPrefs::from_finish(skin_enabled, &finish);
     let yt_json = serde_json::to_string(&yt).unwrap_or_else(|_| "{}".to_string());
     let skin_json = serde_json::to_string(&skin).unwrap_or_else(|_| "{}".to_string());
@@ -248,7 +248,7 @@ pub fn broadcast_search_prefs(app: &AppHandle, state: &AppState) {
         .kova_finish
         .lock()
         .map(|g| g.clone())
-        .unwrap_or_else(|_| "ember".to_string());
+        .unwrap_or_else(|_| "sky".to_string());
     let skin = SearchSkinPrefs::from_finish(skin_enabled, &finish);
     let Ok(json) = serde_json::to_string(&skin) else {
         return;

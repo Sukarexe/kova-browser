@@ -72,7 +72,7 @@
           },
           {
             title: "Machined Obsidian UI",
-            desc: "Tactile dark metal surfaces with hairline borders, tabular readouts, and selectable Ember, Titanium, and Sage finishes.",
+            desc: "Tactile dark metal surfaces with hairline borders, tabular readouts, and selectable Sky Blue, Titanium, and Sage finishes.",
             spec: "3 HARDWARE FINISHES",
           },
           {
@@ -190,7 +190,7 @@
           },
           {
             title: "واجهة Machined Obsidian",
-            desc: "أسطح داكنة بحواف دقيقة وأرقام محاذية مع 3 تشطيبات أنيقة: Ember و Titanium و Sage.",
+            desc: "أسطح داكنة بحواف دقيقة وأرقام محاذية مع 3 تشطيبات أنيقة: Sky Blue و Titanium و Sage.",
             spec: "3 تشطيبات للأجهزة",
           },
           {

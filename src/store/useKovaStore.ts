@@ -261,7 +261,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   searchEngine: "google",
   sidebarCollapsed: false,
   bookmarksBarVisible: false,
-  kovaFinish: "ember",
+  kovaFinish: "sky",
   grainEnabled: true,
   kovaSearchSkinEnabled: true,
   tabSleepMinutes: 5,
@@ -398,7 +398,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       const kovaFinish: KovaFinish =
         settings.kovaFinish === "titanium" || settings.kovaFinish === "sage"
           ? settings.kovaFinish
-          : "ember";
+          : "sky";
       const grainEnabled = settings.grainEnabled !== "false";
       const kovaSearchSkinEnabled = settings.kovaSearchSkinEnabled !== "false";
       const tabSleepMinutes = Number.isFinite(Number(settings.tabSleepMinutes))

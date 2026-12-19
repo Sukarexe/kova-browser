@@ -3,7 +3,7 @@ export type ThemeMode = "dark" | "light";
 export type SurfaceMode = "solid" | "glass";
 export type SearchEngineId = "google" | "youtube" | "github" | "duckduckgo";
 export type PerformanceMode = "ultra_low_ram" | "balanced" | "max_speed";
-export type KovaFinish = "ember" | "titanium" | "sage";
+export type KovaFinish = "sky" | "titanium" | "sage";
 
 export interface YouTubeFastPrefs {
   enabled: boolean;

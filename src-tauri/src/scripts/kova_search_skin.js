@@ -42,9 +42,9 @@
 
   const defaultPrefs = {
     enabled: true,
-    finish: "ember",
-    accent: "#e85d2a",
-    accentInk: "#ffffff",
+    finish: "sky",
+    accent: "#38bdf8",
+    accentInk: "#08131a",
   };
 
   let prefs = Object.assign({}, defaultPrefs, window.__KOVA_SEARCH_PREFS || {});
@@ -61,8 +61,8 @@
       --kova-text-secondary: #a1a8b5;
       --kova-text-muted: #6c7280;
       --kova-cite: #78a88b;
-      --kova-accent: #e85d2a;
-      --kova-accent-ink: #ffffff;
+      --kova-accent: #38bdf8;
+      --kova-accent-ink: #08131a;
       color-scheme: dark !important;
       background-color: var(--kova-bg) !important;
     }
@@ -310,7 +310,7 @@
       width: 6px;
       height: 6px;
       border-radius: 999px;
-      background: #e85d2a;
+      background: #38bdf8;
     }
   `;
 
@@ -329,12 +329,12 @@
   function applyAccentVars() {
     const root = document.documentElement;
     if (!root) return;
-    root.style.setProperty("--kova-accent", prefs.accent || "#e85d2a");
-    root.style.setProperty("--kova-accent-ink", prefs.accentInk || "#ffffff");
+    root.style.setProperty("--kova-accent", prefs.accent || "#38bdf8");
+    root.style.setProperty("--kova-accent-ink", prefs.accentInk || "#08131a");
     const dot = document.querySelector("#kova-search-toggle-pill .kova-dot");
-    if (dot) dot.style.background = prefs.accent || "#e85d2a";
+    if (dot) dot.style.background = prefs.accent || "#38bdf8";
     const slash = document.querySelector(".kova-search-brand svg path[data-accent='1']");
-    if (slash) slash.setAttribute("fill", prefs.accent || "#e85d2a");
+    if (slash) slash.setAttribute("fill", prefs.accent || "#38bdf8");
   }
 
   function syncLogoSwap() {
@@ -356,7 +356,7 @@
           <rect x="2" y="2" width="60" height="60" rx="15" fill="#181920" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
           <path d="M18.5 16H25.5V48H18.5V16Z" fill="#f1f2f5"/>
           <path d="M25.5 32L40.5 16H48.5L33.5 32L48.5 48H40.5L25.5 32Z" fill="#b4bac7"/>
-          <path data-accent="1" d="M33.5 32L48.5 16H42.5L28 31.2L33.5 32Z" fill="${prefs.accent || "#e85d2a"}"/>
+          <path data-accent="1" d="M33.5 32L48.5 16H42.5L28 31.2L33.5 32Z" fill="${prefs.accent || "#38bdf8"}"/>
         </svg>
         <span style="display:flex;flex-direction:column;">
           <span class="kova-search-brand-title">Kova Search</span>
