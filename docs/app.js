@@ -4,7 +4,7 @@
   const REPO = "Sukarexe/kova-browser";
   const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
   const FALLBACK_RELEASE_URL = `https://github.com/${REPO}/releases/latest`;
-  const DEFAULT_VERSION = "v2.1.0";
+  const DEFAULT_VERSION = "v2.1.1";
 
   const I18N = {
     en: {
@@ -61,23 +61,23 @@
             spec: "CHROME · EDGE · BRAVE · FIREFOX",
           },
           {
-            title: "Right-Click Context Menu",
-            desc: "Custom obsidian & Sky Blue menu with local QR code sharing, Translate, Save As, View Source, and Inspect.",
-            spec: "LOCAL QR · TRANSLATE · INSPECT",
+            title: "Context Menu & Ask AI",
+            desc: "Native Win32 Paste/Copy/Cut, local QR codes, smart Ask Gemini & ChatGPT auto-fill, Translate, and Inspect.",
+            spec: "NATIVE PASTE · GEMINI · QR",
           },
           {
-            title: "HD Icons & Bookmarks Bar",
-            desc: "High-resolution full-color site icons blended with your top sites plus a toggleable Bookmarks Bar (Ctrl+Shift+B).",
-            spec: "CTRL+SHIFT+B · 128PX CACHE",
+            title: "Universal 128px Icon Upscaler",
+            desc: "Rust Lanczos3 upscaling & sharpening turns every site icon into a crisp 128×128 PNG, paired with a bigger Start Page.",
+            spec: "LANCZOS3 · 128×128 PNG",
           },
           {
-            title: "Arabic & English UI",
-            desc: "Full LTR English and RTL Arabic interface with clear plain-language labels, helpful tooltips, and a 3-step setup guide.",
-            spec: "EN LTR · عربي RTL",
+            title: "Find, Zoom & Reopen Tabs",
+            desc: "Built-in Find in Page (Ctrl+F), live Page Zoom pill (Ctrl+±/0), Reopen Closed Tab (Ctrl+Shift+T), and full Arabic RTL.",
+            spec: "CTRL+F · ZOOM · CTRL+SHIFT+T",
           },
           {
-            title: "Fast Native Architecture",
-            desc: "Rust + Tauri v2 + shared WebView2 disk cache, Smart Tab Sleep, and the Sky Blue (#38BDF8) machined obsidian finish.",
+            title: "OAuth, Downloads & Fullscreen",
+            desc: "Working Google/OAuth sign-in popups, reliable Cancel & Open downloads, and exact YouTube fullscreen controls.",
             spec: "RUST · TAURI v2 · SKY BLUE",
           },
         ],
@@ -179,23 +179,23 @@
             spec: "CHROME · EDGE · BRAVE · FIREFOX",
           },
           {
-            title: "قائمة الزر الأيمن المتكاملة",
-            desc: "قائمة أوبسيديان وأزرق سماوي مع إنشاء رمز QR محلي، ترجمة، حفظ باسم، عرض المصدر، وفحص العنصر.",
-            spec: "QR محلي · ترجمة · فحص",
+            title: "قائمة الزر الأيمن وسؤال الذكاء الاصطناعي",
+            desc: "لصق/نسخ/قص أصلي عبر Win32، رمز QR محلي، تعبئة ذكية لـ Gemini و ChatGPT، ترجمة، وفحص العنصر.",
+            spec: "لصق أصلي · GEMINI · QR",
           },
           {
-            title: "أيقونات واضحة وشريط المفضلة",
-            desc: "أيقونات مواقع عالية الدقة بالألوان الكاملة مع شريط مفضلة قابل للإظهار والإخفاء عبر Ctrl+Shift+B.",
-            spec: "CTRL+SHIFT+B · كاش 128PX",
+            title: "تحسين شامل للأيقونات 128px",
+            desc: "تكبير وتوضيح حقيقي عبر Rust Lanczos3 لكل أيقونات المواقع بدقة 128×128 مع صفحة بداية أكبر وأوضح.",
+            spec: "LANCZOS3 · 128×128 PNG",
           },
           {
-            title: "واجهة عربية وإنجليزية سهلة",
-            desc: "واجهة كاملة بالعربية (RTL) والإنجليزية (LTR) بمصطلحات بسيطة وتلميحات مفيدة ودليل إعداد من 3 خطوات.",
-            spec: "EN LTR · عربي RTL",
+            title: "البحث والتكبير وإعادة التبويبات",
+            desc: "بحث داخل الصفحة (Ctrl+F)، شارة تكبير حية (Ctrl+±/0)، إعادة فتح التبويب المغلق (Ctrl+Shift+T)، ودعم عربي RTL كامل.",
+            spec: "CTRL+F · تكبير · CTRL+SHIFT+T",
           },
           {
-            title: "أداء أصلي باللون الأزرق السماوي",
-            desc: "مبني على Rust و Tauri v2 مع كاش WebView2 مشترك وإسبات ذكي للتبويبات وتصميم داكن بلمسة #38BDF8.",
+            title: "تسجيل الدخول والتنزيلات وملء الشاشة",
+            desc: "نوافذ Google/OAuth تعمل بسلاسة، إلغاء وفتح التنزيلات بدون أخطاء، وأزرار ملء شاشة YouTube دقيقة بالكامل.",
             spec: "RUST · TAURI v2 · SKY BLUE",
           },
         ],

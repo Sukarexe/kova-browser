@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  ClipboardPaste,
   Code2,
   Copy,
   Download,
@@ -57,20 +58,44 @@ export const PageContextMenu: React.FC = () => {
 
   const activeTab = tabs.find((tb) => tb.id === menu.tabId);
   const pageUrl = menu.pageUri || activeTab?.url || "";
+  const pageTitle = activeTab?.title || pageUrl;
   const isImage = menu.kind === "image" && Boolean(menu.sourceUri);
   const hasLink = Boolean(menu.linkUri);
   const selection = (menu.selectionText || "").trim();
   const trimmedSel = selection.length > 26 ? `${selection.slice(0, 24)}…` : selection;
 
   const copyText = (text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    showToast(t.common.copied, "success");
     setMenu(null);
+    invoke("write_clipboard_text", { text })
+      .then(() => showToast(t.common.copied, "success"))
+      .catch(() => {
+        navigator.clipboard?.writeText(text).catch(() => {});
+        showToast(t.common.copied, "success");
+      });
   };
 
   const editAction = (action: string) => {
-    invoke("page_edit_action", { tabId: menu.tabId, action }).catch(() => {});
+    const tabId = menu.tabId;
+    const sel = menu.selectionText ?? null;
     setMenu(null);
+    // Allow overlay-hide effect to flush, then Rust clears overlay & restores focus
+    window.setTimeout(() => {
+      invoke("page_edit_action", { tabId, action, selectionText: sel }).catch((err) => {
+        console.error(`[Kova][edit] ${action} failed:`, err);
+      });
+    }, 20);
+  };
+
+  const handleAskAi = (provider: "gemini" | "chatgpt") => {
+    setMenu(null);
+    showToast(provider === "gemini" ? t.context.sendingGemini : t.context.sendingChatGPT, "info");
+    invoke("ask_ai_about_page", {
+      provider,
+      pageUrl,
+      pageTitle,
+      selectionText: selection || null,
+      uiLanguage,
+    }).catch((err) => showToast(String(err), "error"));
   };
 
   const handleSaveAsset = async (url: string, defaultName: string) => {
@@ -87,15 +112,13 @@ export const PageContextMenu: React.FC = () => {
 
   const targetLangCode = uiLanguage === "ar" ? "en" : "ar";
   const translateUrl = `https://translate.google.com/translate?sl=auto&tl=${targetLangCode}&u=${encodeURIComponent(pageUrl)}`;
-  const chatGptUrl = `https://chatgpt.com/?q=${encodeURIComponent(`Summarize and explain this page: ${pageUrl}`)}`;
-  const geminiUrl = `https://gemini.google.com/app?q=${encodeURIComponent(`Summarize and explain this page: ${pageUrl}`)}`;
 
   const itemCls =
     "w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-3 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] transition-colors cursor-pointer text-start";
   const hintCls = "text-[10.5px] font-mono text-[var(--text-muted)] shrink-0";
 
   const clampedX = Math.max(8, Math.min(menu.x, window.innerWidth - 268));
-  const clampedY = Math.max(8, Math.min(menu.y, window.innerHeight - 420));
+  const clampedY = Math.max(8, Math.min(menu.y, window.innerHeight - 440));
 
   return (
     <>
@@ -114,7 +137,7 @@ export const PageContextMenu: React.FC = () => {
           boxShadow: "var(--shadow-popover)",
         }}
         onMouseDown={(e) => e.stopPropagation()}
-        className="fixed z-[1551] w-[256px] max-h-[82vh] overflow-y-auto rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] p-1.5"
+        className="fixed z-[1551] w-[258px] max-h-[82vh] overflow-y-auto rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] p-1.5"
       >
         {/* Navigation */}
         <div className="flex items-center gap-1 pb-1 mb-1 border-b border-[var(--border-hairline)]">
@@ -230,7 +253,7 @@ export const PageContextMenu: React.FC = () => {
                 <Copy className="w-3.5 h-3.5" />
                 {t.context.copy}
               </span>
-              <span className={hintCls}>Ctrl+C</span>
+              <span className={hintCls} dir="ltr">Ctrl+C</span>
             </button>
             <button
               type="button"
@@ -249,7 +272,7 @@ export const PageContextMenu: React.FC = () => {
           </>
         )}
 
-        {/* Editable Field Actions */}
+        {/* Editable Field Actions (Rust Win32 Clipboard + Focus Restore) */}
         {menu.isEditable && (
           <>
             <button type="button" className={itemCls} onClick={() => editAction("cut")}>
@@ -257,25 +280,25 @@ export const PageContextMenu: React.FC = () => {
                 <Scissors className="w-3.5 h-3.5" />
                 {t.context.cut}
               </span>
-              <span className={hintCls}>Ctrl+X</span>
+              <span className={hintCls} dir="ltr">Ctrl+X</span>
             </button>
             <button type="button" className={itemCls} onClick={() => editAction("copy")}>
               <span className="flex items-center gap-2">
                 <Copy className="w-3.5 h-3.5" />
                 {t.context.copy}
               </span>
-              <span className={hintCls}>Ctrl+C</span>
+              <span className={hintCls} dir="ltr">Ctrl+C</span>
             </button>
             <button type="button" className={itemCls} onClick={() => editAction("paste")}>
               <span className="flex items-center gap-2">
-                <Copy className="w-3.5 h-3.5" />
+                <ClipboardPaste className="w-3.5 h-3.5" />
                 {t.context.paste}
               </span>
-              <span className={hintCls}>Ctrl+V</span>
+              <span className={hintCls} dir="ltr">Ctrl+V</span>
             </button>
             <button type="button" className={itemCls} onClick={() => editAction("selectAll")}>
               <span className="flex items-center gap-2">{t.context.selectAll}</span>
-              <span className={hintCls}>Ctrl+A</span>
+              <span className={hintCls} dir="ltr">Ctrl+A</span>
             </button>
             <div className="my-1 border-t border-[var(--border-hairline)]" />
           </>
@@ -291,14 +314,14 @@ export const PageContextMenu: React.FC = () => {
             <Download className="w-3.5 h-3.5" />
             {t.context.saveAs}
           </span>
-          <span className={hintCls}>Ctrl+S</span>
+          <span className={hintCls} dir="ltr">Ctrl+S</span>
         </button>
         <button type="button" className={itemCls} onClick={() => editAction("print")}>
           <span className="flex items-center gap-2">
             <Printer className="w-3.5 h-3.5" />
             {t.context.print}
           </span>
-          <span className={hintCls}>Ctrl+P</span>
+          <span className={hintCls} dir="ltr">Ctrl+P</span>
         </button>
         <button
           type="button"
@@ -312,7 +335,7 @@ export const PageContextMenu: React.FC = () => {
             <Bookmark className="w-3.5 h-3.5" />
             {t.context.bookmarkPage}
           </span>
-          <span className={hintCls}>Ctrl+D</span>
+          <span className={hintCls} dir="ltr">Ctrl+D</span>
         </button>
         <button type="button" className={itemCls} onClick={() => copyText(pageUrl)}>
           <span className="flex items-center gap-2">
@@ -353,30 +376,16 @@ export const PageContextMenu: React.FC = () => {
 
         <div className="my-1 border-t border-[var(--border-hairline)]" />
 
-        {/* Quick AI Web Links */}
-        <button
-          type="button"
-          className={itemCls}
-          onClick={() => {
-            setMenu(null);
-            createTab(chatGptUrl);
-          }}
-        >
+        {/* Smart AI Context Links */}
+        <button type="button" className={itemCls} onClick={() => handleAskAi("chatgpt")}>
           <span className="flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5" />
             {t.context.askChatGPT}
           </span>
         </button>
-        <button
-          type="button"
-          className={itemCls}
-          onClick={() => {
-            setMenu(null);
-            createTab(geminiUrl);
-          }}
-        >
+        <button type="button" className={itemCls} onClick={() => handleAskAi("gemini")}>
           <span className="flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
             {t.context.askGemini}
           </span>
         </button>
@@ -396,7 +405,7 @@ export const PageContextMenu: React.FC = () => {
             <FileCode className="w-3.5 h-3.5" />
             {t.context.viewSource}
           </span>
-          <span className={hintCls}>Ctrl+U</span>
+          <span className={hintCls} dir="ltr">Ctrl+U</span>
         </button>
         <button
           type="button"
@@ -410,7 +419,7 @@ export const PageContextMenu: React.FC = () => {
             <Code2 className="w-3.5 h-3.5" />
             {t.context.inspect}
           </span>
-          <span className={hintCls}>Ctrl+Shift+I</span>
+          <span className={hintCls} dir="ltr">Ctrl+Shift+I</span>
         </button>
       </div>
     </>

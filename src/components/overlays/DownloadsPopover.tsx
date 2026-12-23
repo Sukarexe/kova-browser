@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Download, ExternalLink, FolderOpen, Trash2, X } from "lucide-react";
+import { AlertCircle, Download, ExternalLink, FolderOpen, Trash2, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
+import { useT } from "../../i18n/translations";
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0 B";
@@ -20,9 +21,36 @@ export const DownloadsPopover: React.FC = () => {
   const setOpen = useKovaStore((s) => s.setDownloadsOpen);
   const downloads = useKovaStore((s) => s.downloads);
   const clearDownloads = useKovaStore((s) => s.clearDownloads);
+  const removeDownload = useKovaStore((s) => s.removeDownload);
   const showToast = useKovaStore((s) => s.showToast);
+  const t = useT();
+  const [missingIds, setMissingIds] = useState<Record<string, boolean>>({});
 
   if (!open) return null;
+
+  const handleOpen = (id: string, filepath: string) => {
+    invoke("open_download_file", { id, filepath }).catch((err) => {
+      const msg = String(err);
+      if (msg.includes("FILE_NOT_FOUND")) {
+        setMissingIds((prev) => ({ ...prev, [id]: true }));
+        showToast(t.downloads.fileNotFound, "error");
+      } else {
+        showToast(msg, "error");
+      }
+    });
+  };
+
+  const handleShowFolder = (id: string, filepath: string) => {
+    invoke("show_in_explorer", { id, filepath }).catch((err) => {
+      const msg = String(err);
+      if (msg.includes("FILE_NOT_FOUND")) {
+        setMissingIds((prev) => ({ ...prev, [id]: true }));
+        showToast(t.downloads.fileNotFound, "error");
+      } else {
+        showToast(msg, "error");
+      }
+    });
+  };
 
   return (
     <>
@@ -31,38 +59,53 @@ export const DownloadsPopover: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-8 top-[42px] z-[999] w-[360px] rounded-2xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-4"
+        className="absolute right-8 top-[42px] z-[999] w-[372px] rounded-2xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-4"
       >
         <div className="flex items-center justify-between mb-2.5">
           <div className="flex items-center gap-2">
             <Download className="w-4 h-4 text-[var(--accent)]" />
-            <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">Downloads</h3>
+            <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+              {t.downloads.title}
+            </h3>
           </div>
           {downloads.length > 0 && (
             <button
               type="button"
               onClick={clearDownloads}
-              className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--danger)] flex items-center gap-1 cursor-pointer"
+              className="text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--danger)] flex items-center gap-1 cursor-pointer"
             >
               <Trash2 className="w-3 h-3" />
-              <span>Clear</span>
+              <span>{t.downloads.clearList}</span>
             </button>
           )}
         </div>
 
         <div className="max-h-80 overflow-y-auto space-y-2">
           {downloads.length === 0 ? (
-            <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">
-              No downloads yet.
+            <div className="py-8 text-center text-[12.5px] text-[var(--text-muted)]">
+              {t.downloads.empty}
             </div>
           ) : (
             downloads.map((d) => {
               const isActive = d.status === "in_progress" || d.status === "downloading";
               const isDone = d.status === "completed";
+              const isMissing = Boolean(missingIds[d.id]);
               const pct =
                 d.totalBytes > 0
                   ? Math.min(100, Math.round((d.receivedBytes / d.totalBytes) * 100))
                   : 0;
+
+              const statusLabel = isActive
+                ? d.totalBytes > 0
+                  ? `${pct}% · ${formatBytes(d.receivedBytes)} / ${formatBytes(d.totalBytes)}`
+                  : `${t.downloads.downloading} · ${formatBytes(d.receivedBytes)}`
+                : isMissing
+                ? t.downloads.fileNotFound
+                : isDone
+                ? `${t.downloads.completed} · ${formatBytes(d.totalBytes || d.receivedBytes)}`
+                : d.status === "cancelled"
+                ? t.downloads.cancelled
+                : t.downloads.interrupted;
 
               return (
                 <div
@@ -71,26 +114,28 @@ export const DownloadsPopover: React.FC = () => {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="text-[12.5px] font-medium text-[var(--text-primary)] truncate">
+                      <div
+                        dir="auto"
+                        className="text-[12.5px] font-medium text-[var(--text-primary)] truncate"
+                      >
                         {d.filename}
                       </div>
                       <div className="text-[11px] font-mono flex items-center gap-1.5">
+                        {isMissing && (
+                          <AlertCircle className="w-3 h-3 text-[var(--danger)] shrink-0" />
+                        )}
                         <span
                           className={
-                            isDone
+                            isMissing
+                              ? "text-[var(--danger)]"
+                              : isDone
                               ? "text-[var(--shield-green)]"
                               : isActive
                               ? "text-[var(--accent)]"
                               : "text-[var(--text-muted)]"
                           }
                         >
-                          {isActive
-                            ? d.totalBytes > 0
-                              ? `${pct}% · ${formatBytes(d.receivedBytes)} / ${formatBytes(d.totalBytes)}`
-                              : `Downloading · ${formatBytes(d.receivedBytes)}`
-                            : isDone
-                            ? `Completed · ${formatBytes(d.totalBytes || d.receivedBytes)}`
-                            : d.status}
+                          {statusLabel}
                         </span>
                       </div>
                     </div>
@@ -104,41 +149,42 @@ export const DownloadsPopover: React.FC = () => {
                               showToast(String(e), "error")
                             )
                           }
-                          title="Cancel download"
+                          title={t.downloads.cancel}
                           className="p-1.5 rounded-lg hover:bg-[var(--danger-soft)] text-[var(--text-secondary)] hover:text-[var(--danger)] cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       ) : (
-                        d.filepath &&
-                        isDone && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                invoke("open_download_file", { filepath: d.filepath }).catch((e) =>
-                                  showToast(String(e), "error")
-                                )
-                              }
-                              title="Open file"
-                              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                invoke("show_in_explorer", { filepath: d.filepath }).catch((e) =>
-                                  showToast(String(e), "error")
-                                )
-                              }
-                              title="Show in Explorer"
-                              className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                            >
-                              <FolderOpen className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )
+                        <>
+                          {d.filepath && isDone && !isMissing && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpen(d.id, d.filepath)}
+                                title={t.downloads.open}
+                                className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleShowFolder(d.id, d.filepath)}
+                                title={t.downloads.showInFolder}
+                                className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <FolderOpen className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeDownload(d.id)}
+                            title={t.downloads.remove}
+                            className="p-1.5 rounded-lg hover:bg-[var(--danger-soft)] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

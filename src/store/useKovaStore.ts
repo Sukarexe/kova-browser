@@ -18,6 +18,7 @@ import type {
   ShieldStatus,
   ShieldStatsTick,
   SplitViewState,
+  StartBackdrop,
   SurfaceMode,
   TabGroup,
   TabRecord,
@@ -75,6 +76,10 @@ interface KovaStore {
   tabSleepMinutes: number;
   ytPrefs: YouTubeFastPrefs;
   faviconCache: Record<string, string>;
+  startBackdrop: StartBackdrop;
+  startCustomBg: string;
+  startShowClock: boolean;
+  startShowShortcuts: boolean;
 
   // Live Feature State
   shield: ShieldStatus;
@@ -118,6 +123,7 @@ interface KovaStore {
   // Tabs & Workspaces
   createTab: (url?: string, isPrivate?: boolean, groupId?: string | null) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
+  closeOtherTabs: (keepTabId: string) => Promise<void>;
   reopenClosedTab: () => Promise<void>;
   activateTab: (tabId: string) => Promise<void>;
   navigateTab: (tabId: string, rawInput: string) => Promise<void>;
@@ -178,6 +184,10 @@ interface KovaStore {
   setYtPrefs: (prefs: YouTubeFastPrefs) => Promise<void>;
   loadFavicon: (url: string) => Promise<string | null>;
   clearFaviconCache: () => Promise<void>;
+  setStartBackdrop: (backdrop: StartBackdrop) => Promise<void>;
+  setStartCustomBg: (dataUrl: string) => Promise<void>;
+  setStartShowClock: (show: boolean) => Promise<void>;
+  setStartShowShortcuts: (show: boolean) => Promise<void>;
 
   // Split View & Privacy Blur
   toggleSplitView: () => Promise<void>;
@@ -210,6 +220,7 @@ interface KovaStore {
 
   // Downloads, Userscripts, Extensions
   refreshDownloads: () => Promise<void>;
+  removeDownload: (id: string) => Promise<void>;
   clearDownloads: () => Promise<void>;
   refreshUserscripts: () => Promise<void>;
   refreshExtensions: () => Promise<void>;
@@ -219,7 +230,7 @@ let toastTimer: number | null = null;
 
 export const useKovaStore = create<KovaStore>((set, get) => ({
   initialized: false,
-  appVersion: "2.1.0",
+  appVersion: "2.1.1",
   workspaces: [],
   activeWorkspaceId: "main",
   tabs: [],
@@ -253,6 +264,10 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     hoverPrefetch: true,
   },
   faviconCache: {},
+  startBackdrop: "obsidian-sky",
+  startCustomBg: "",
+  startShowClock: true,
+  startShowShortcuts: true,
 
   shield: {
     globalEnabled: true,
@@ -335,7 +350,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         invoke<DownloadItem[]>("get_downloads"),
         invoke<PerformanceStats>("get_performance_stats"),
         invoke<string[]>("take_pending_launch_urls"),
-        getVersion().catch(() => "2.1.0"),
+        getVersion().catch(() => "2.1.1"),
       ]);
 
       const theme = (settings.theme === "light" ? "light" : "dark") as ThemeMode;
@@ -343,11 +358,19 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       const layoutMode = (["compact", "separate", "vertical"].includes(settings.layoutMode)
         ? settings.layoutMode
         : "separate") as LayoutMode;
-      const searchEngine = (["google", "youtube", "github", "duckduckgo"].includes(
+      const searchEngine = (["google", "duckduckgo", "bing", "brave"].includes(
         settings.searchEngine
       )
         ? settings.searchEngine
         : "google") as SearchEngineId;
+      const startBackdrop = (["obsidian-sky", "midnight-grid", "deep-graphite", "custom"].includes(
+        settings.startBackdrop
+      )
+        ? settings.startBackdrop
+        : "obsidian-sky") as StartBackdrop;
+      const startCustomBg = settings.startCustomBg || "";
+      const startShowClock = settings.startShowClock !== "false";
+      const startShowShortcuts = settings.startShowShortcuts !== "false";
       const activeWorkspaceId =
         settings.activeWorkspaceId && workspaces.some((w) => w.id === settings.activeWorkspaceId)
           ? settings.activeWorkspaceId
@@ -409,6 +432,10 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         kovaSearchSkinEnabled,
         tabSleepMinutes,
         ytPrefs,
+        startBackdrop,
+        startCustomBg,
+        startShowClock,
+        startShowShortcuts,
       });
 
       await get().syncChromeLayout();
@@ -454,6 +481,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
                   isSleeping: p.isSleeping ?? t.isSleeping,
                   isPlayingAudio: p.isPlayingAudio ?? t.isPlayingAudio,
                   blockedCount: p.blockedCount ?? t.blockedCount,
+                  zoomLevel: typeof p.zoomLevel === "number" ? p.zoomLevel : t.zoomLevel,
                 }
               : t
           ),
@@ -1098,6 +1126,41 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     set({ faviconCache: {} });
   },
 
+  setStartBackdrop: async (startBackdrop) => {
+    set({ startBackdrop });
+    await invoke("set_setting", { key: "startBackdrop", value: startBackdrop }).catch(() => {});
+  },
+
+  setStartCustomBg: async (startCustomBg) => {
+    set({ startCustomBg });
+    await invoke("set_setting", { key: "startCustomBg", value: startCustomBg }).catch(() => {});
+  },
+
+  setStartShowClock: async (startShowClock) => {
+    set({ startShowClock });
+    await invoke("set_setting", {
+      key: "startShowClock",
+      value: startShowClock ? "true" : "false",
+    }).catch(() => {});
+  },
+
+  setStartShowShortcuts: async (startShowShortcuts) => {
+    set({ startShowShortcuts });
+    await invoke("set_setting", {
+      key: "startShowShortcuts",
+      value: startShowShortcuts ? "true" : "false",
+    }).catch(() => {});
+  },
+
+  closeOtherTabs: async (keepTabId) => {
+    const remaining = await invoke<TabRecord[]>("close_other_tabs", { keepTabId }).catch(
+      () => null
+    );
+    if (remaining) {
+      set({ tabs: remaining, activeTabId: keepTabId });
+    }
+  },
+
   setSidebarCollapsed: (sidebarCollapsed) => {
     set({ sidebarCollapsed });
     get().syncChromeLayout();
@@ -1281,6 +1344,11 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   refreshDownloads: async () => {
     const downloads = await invoke<DownloadItem[]>("get_downloads").catch(() => []);
     set({ downloads });
+  },
+
+  removeDownload: async (id) => {
+    await invoke("remove_download", { id }).catch(() => {});
+    set((state) => ({ downloads: state.downloads.filter((d) => d.id !== id) }));
   },
 
   clearDownloads: async () => {

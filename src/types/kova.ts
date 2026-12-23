@@ -1,7 +1,8 @@
 export type LayoutMode = "compact" | "separate" | "vertical";
 export type ThemeMode = "dark" | "light";
 export type SurfaceMode = "solid" | "glass";
-export type SearchEngineId = "google" | "youtube" | "github" | "duckduckgo";
+export type SearchEngineId = "google" | "duckduckgo" | "bing" | "brave";
+export type StartBackdrop = "obsidian-sky" | "midnight-grid" | "deep-graphite" | "custom";
 export type PerformanceMode = "ultra_low_ram" | "balanced" | "max_speed";
 export type KovaFinish = "sky" | "titanium" | "sage";
 export type UiLanguage = "en" | "ar";
@@ -60,6 +61,7 @@ export interface TabUpdatedPayload {
   isSleeping: boolean;
   isPlayingAudio: boolean;
   blockedCount: number;
+  zoomLevel?: number;
 }
 
 export interface TabSleepPayload {

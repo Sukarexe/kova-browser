@@ -295,7 +295,7 @@ export function App() {
       <QrCodeModal />
       <WelcomeWizard />
 
-      {screenshotPreview && (
+      {!isHtmlFullscreen && screenshotPreview && (
         <div
           style={{ boxShadow: "var(--shadow-popover)" }}
           className="fixed bottom-4 right-4 z-[1800] w-[260px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] p-2.5"
@@ -330,7 +330,7 @@ export function App() {
         </div>
       )}
 
-      {toastMessage && (
+      {!isHtmlFullscreen && toastMessage && (
         <div
           style={{ boxShadow: "var(--shadow-popover)" }}
           className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-[1900] px-4 py-2 rounded-xl border text-[12.5px] font-medium ${

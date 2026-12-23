@@ -1,6 +1,7 @@
 import React, { useRef } from "react";
 import { Globe, Lock, Plus, Volume2, VolumeX, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
+import { useT } from "../../i18n/translations";
 import type { TabRecord } from "../../types/kova";
 
 interface TabItemProps {
@@ -15,7 +16,9 @@ interface TabItemProps {
 
 const TabItem = React.memo<TabItemProps>(
   ({ tab, isActive, compact, onActivate, onClose, onToggleMute, onContextMenu }) => {
+    const t = useT();
     const isStart = tab.url === "kova://start";
+    const displayTitle = isStart ? t.toolbar.startPageTitle : tab.title || t.toolbar.newTab;
 
     return (
       <div
@@ -40,8 +43,8 @@ const TabItem = React.memo<TabItemProps>(
         }}
         title={
           tab.isSleeping
-            ? `${tab.title || tab.url} — Sleeping to save RAM`
-            : tab.title || tab.url
+            ? `${displayTitle} — Sleeping to save RAM`
+            : displayTitle
         }
         style={isActive && !compact ? { boxShadow: "var(--bevel-top)" } : undefined}
         className={`group relative flex items-center gap-2 px-2.5 text-[12px] font-medium kova-micro cursor-pointer shrink-0 ${
@@ -90,8 +93,11 @@ const TabItem = React.memo<TabItemProps>(
         )}
 
         {!tab.isPinned && (
-          <span className={`truncate flex-1 ${tab.isSleeping ? "opacity-65" : ""}`}>
-            {tab.title || "New Tab"}
+          <span
+            dir="auto"
+            className={`truncate flex-1 ${tab.isSleeping ? "opacity-65" : ""}`}
+          >
+            {displayTitle}
           </span>
         )}
 

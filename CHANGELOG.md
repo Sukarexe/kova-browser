@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.1.1 — OAuth Popups, Native Paste & Ask Gemini, Downloads Fix, Universal 128×128 Icon Upscaler, YouTube Fullscreen Fix & Bigger UI
+
+### Critical Fixes
+- **Google/OAuth Sign-In Popups:** Updated `add_NewWindowRequested` to preserve `window.opener` / `postMessage` for Google GSI (`/gsi/transform`, `/gsi/select`), OAuth2, Microsoft, Apple, Discord, GitHub, and sized popup windows (fixes TikTok "Continue with Google" blank tabs) while continuing to filter ad pop-unders via Kova Shield.
+- **Working Right-Click Paste / Cut / Copy / Select All:** Added native Win32 Unicode clipboard IPC + `document_start` editable element/selection tracker (`KOVA_EDIT_TRACKER_JS`) + `MoveFocus` restoration with native prototype value setters so right-click `Paste` (`لصق`) works reliably in React, YouTube, Discord, and TikTok fields.
+- **Smart "Ask Gemini about this page":** Copies page/selection prompt to clipboard and injects a one-time composer auto-fill into the newly opened Gemini tab (plus URL-encoded context for ChatGPT).
+- **Downloads Cancel & Open Fix:** Cleans up stale `in_progress` rows on boot, cancels live or orphaned downloads immediately (deleting partial `.crdownload` files), adds per-item Remove (`×`) + Clear list buttons, persists canonical `ResultFilePath()` on completion (stripping `\\?\`), and validates file existence before `ShellExecuteW` (eliminating raw `wcode 0x2` errors).
+- **YouTube & HTML5 Fullscreen Bounds Fix:** Uses exact physical `GetClientRect` bounds (`top: 0, left: 0`) with maximized-state restoration, 120ms transition re-sync, and `MoveFocus` so YouTube's bottom-right Exit Fullscreen button always stays visible and clickable (no `Esc` required).
+
+### Universal Icon Upscaler, Bigger Start Page & Browser Essentials
+- **Real `Lanczos3` Universal Icon Upscaler:** Added `image = 0.25` in Rust (`favicon_cache.rs`, cache `v2`) to decode PNG/ICO/JPEG/WebP (picking the largest ICO frame), upscale to crisp `128×128` PNG with subtle sharpening, and filter out junk URLs (`127.0.0.1`, `localhost`, OAuth callbacks).
+- **Real Search Engines Only:** Kept `Kova Search`, `DuckDuckGo`, `Bing`, and `Brave Search` (removed YouTube/GitHub and auto-migrated stored prefs to `Kova Search`).
+- **Bigger Commanding Start Page & Full Arabic/English Polish:** Enlarged brand lockup (`42px`), search bar (`60px`), and shortcut tiles (`76×76` with `44×44` icons), added a Start Page **Customize** popover (4 backdrops + custom local image + clock/shortcut toggles), localized `Start Page` (`صفحة البداية`), date readout, Omnibox, Find Bar, Downloads, and tab context menus, and pinned Windows caption buttons to top-right.
+- **Everyday Browser Essentials:** Added middle-click tab close, **Reopen Closed Tab (`Ctrl+Shift+T`)** + **Close Other Tabs** menu items, Sky Blue **Find in Page (`Ctrl+F`)**, and live-synced **Page Zoom (`Ctrl + +` / `-` / `0` / `Ctrl + MouseWheel`)** with a clickable Omnibox zoom pill.
+
 ## v2.1.0 — Stealth YouTube Ad-Blocker, Multi-Browser Importer, Brave Context Menu & Beginner-Friendly UI
 
 ### Stealth YouTube & Web Ad-Blocker

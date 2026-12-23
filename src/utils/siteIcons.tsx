@@ -247,11 +247,56 @@ const BRANDS: BrandSpec[] = [
     bg: "#ffffff",
     fg: "#ea4335",
     svg: (
-      <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round">
+      <svg viewBox="0 0 24 24" className="w-7 h-7" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round">
         <rect x="3" y="5" width="18" height="14" rx="2" />
         <path d="m3 7 9 6 9-6" />
       </svg>
     ),
+  },
+  {
+    match: (h) => h.endsWith("apple.com") || h.endsWith("icloud.com"),
+    bg: "#16171b",
+    fg: "#f5f5f7",
+    svg: (
+      <svg viewBox="0 0 24 24" className="w-7 h-7" fill="currentColor">
+        <path d="M16.36 12.64c-.02-2.1 1.72-3.11 1.8-3.16-.98-1.43-2.5-1.63-3.04-1.65-1.29-.13-2.53.76-3.19.76-.66 0-1.68-.74-2.76-.72-1.42.02-2.73.83-3.46 2.1-1.48 2.57-.38 6.38 1.06 8.46.7 1.02 1.54 2.17 2.64 2.13 1.06-.04 1.46-.68 2.74-.68 1.28 0 1.64.68 2.76.66 1.14-.02 1.86-1.04 2.56-2.06.8-1.18 1.13-2.32 1.15-2.38-.03-.01-2.24-.86-2.26-3.46ZM14.27 6.45c.58-.71.98-1.69.87-2.67-.84.03-1.87.56-2.47 1.27-.54.63-1.02 1.63-.89 2.59.94.07 1.9-.48 2.49-1.19Z" />
+      </svg>
+    ),
+  },
+  {
+    match: (h) => h.endsWith("microsoft.com") || h.endsWith("live.com") || h.endsWith("outlook.com"),
+    bg: "#1f2430",
+    fg: "#ffffff",
+    svg: (
+      <svg viewBox="0 0 24 24" className="w-6 h-6">
+        <rect x="3" y="3" width="8.5" height="8.5" fill="#F25022" />
+        <rect x="12.5" y="3" width="8.5" height="8.5" fill="#7FBA00" />
+        <rect x="3" y="12.5" width="8.5" height="8.5" fill="#00A4EF" />
+        <rect x="12.5" y="12.5" width="8.5" height="8.5" fill="#FFB900" />
+      </svg>
+    ),
+  },
+  {
+    match: (h) => h.endsWith("telegram.org") || h === "t.me",
+    bg: "#26A5E4",
+    fg: "#ffffff",
+    svg: (
+      <svg viewBox="0 0 24 24" className="w-7 h-7" fill="currentColor">
+        <path d="M21.5 4.2 3.1 11.3c-1.2.5-1.2 1.2-.2 1.5l4.7 1.5 1.8 5.4c.2.6.1.8.8.8.5 0 .8-.2 1.1-.5l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.6-1.7ZM8.6 13.7l9.7-6.1c.5-.3.9-.1.5.2l-8.1 7.3-.3 3.2-1.8-4.6Z" />
+      </svg>
+    ),
+  },
+  {
+    match: (h) => h.endsWith("paypal.com"),
+    bg: "#003087",
+    fg: "#009cde",
+    svg: <span className="text-[24px] font-bold italic leading-none">P</span>,
+  },
+  {
+    match: (h) => h.endsWith("pinterest.com"),
+    bg: "#E60023",
+    fg: "#ffffff",
+    svg: <span className="text-[24px] font-bold leading-none">P</span>,
   },
 ];
 
@@ -272,14 +317,19 @@ export function getBuiltInBrand(url: string): BrandSpec | null {
 export function cleanSiteTitle(title: string, url: string): string {
   const t = (title || "").trim();
   const host = extractCleanHost(url);
-  if (!t || t === url || /^https?:\/\//i.test(t)) {
+  const fallbackName = (() => {
     const base = host.split(".")[0] || "Site";
     return base.charAt(0).toUpperCase() + base.slice(1);
+  })();
+  if (!t || t === url || /^https?:\/\//i.test(t) || t.startsWith("...") || t.startsWith("…")) {
+    return fallbackName;
   }
-  // Drop common verbose suffixes like " - YouTube", " | GitHub", " — Home"
   const short = t.split(/\s+[-|—·:]\s+/)[0].trim();
-  if (short.length >= 2 && short.length <= 22) return short;
-  return short.slice(0, 20).trim();
+  if (short.length < 2 || short.startsWith("...") || short.startsWith("…")) {
+    return fallbackName;
+  }
+  if (short.length <= 24) return short;
+  return short.slice(0, 22).trim();
 }
 
 export const SiteIcon: React.FC<{
@@ -296,7 +346,7 @@ export const SiteIcon: React.FC<{
         className={
           size === "sm"
             ? "w-4 h-4 rounded-[4px] inline-flex items-center justify-center shrink-0 overflow-hidden [&>svg]:w-3 [&>svg]:h-3 [&>span]:text-[10px]"
-            : "w-full h-full rounded-[15px] inline-flex items-center justify-center"
+            : "w-full h-full rounded-[19px] inline-flex items-center justify-center [&>svg]:w-9 [&>svg]:h-9 [&>span]:text-[28px]"
         }
       >
         {brand.svg}
@@ -311,7 +361,7 @@ export const SiteIcon: React.FC<{
         className={
           size === "sm"
             ? "w-4 h-4 rounded-[4px] object-contain shrink-0"
-            : "w-8 h-8 rounded-lg object-contain"
+            : "w-11 h-11 rounded-xl object-contain"
         }
       />
     );
@@ -322,7 +372,7 @@ export const SiteIcon: React.FC<{
       className={
         size === "sm"
           ? "w-4 h-4 rounded-[4px] bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-semibold inline-flex items-center justify-center shrink-0"
-          : "text-[20px] font-semibold text-[var(--text-primary)]"
+          : "text-[26px] font-semibold text-[var(--text-primary)]"
       }
     >
       {initial}

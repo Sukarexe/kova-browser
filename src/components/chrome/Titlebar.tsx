@@ -258,7 +258,7 @@ export const Titlebar: React.FC = () => {
 
   if (layoutMode === "separate") {
     return (
-      <header data-tauri-drag-region className="relative z-[900] w-full select-none shrink-0">
+      <header dir="ltr" data-tauri-drag-region className="relative z-[900] w-full select-none shrink-0">
         <div
           data-tauri-drag-region
           onMouseDown={handleDragMouseDown}
@@ -292,6 +292,7 @@ export const Titlebar: React.FC = () => {
   if (layoutMode === "vertical") {
     return (
       <header
+        dir="ltr"
         data-tauri-drag-region
         onMouseDown={handleDragMouseDown}
         onDoubleClick={handleDoubleClick}
@@ -312,6 +313,7 @@ export const Titlebar: React.FC = () => {
 
   return (
     <header
+      dir="ltr"
       data-tauri-drag-region
       onMouseDown={handleDragMouseDown}
       onDoubleClick={handleDoubleClick}

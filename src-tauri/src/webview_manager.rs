@@ -127,6 +127,134 @@ const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
 const KOVA_YT_FAST_JS: &str = include_str!("scripts/youtube_fast.js");
 const KOVA_SEARCH_SKIN_JS: &str = include_str!("scripts/kova_search_skin.js");
 
+/// Tracks the last focused or right-clicked editable element & selection range
+/// so context-menu Paste / Cut / Select All work reliably across React, YouTube, Discord & TikTok.
+const KOVA_EDIT_TRACKER_JS: &str = r#"(() => {
+  if (window.__kovaEditTrackerInstalled) return;
+  window.__kovaEditTrackerInstalled = true;
+  const isEditableEl = (el) => {
+    if (!el || el.nodeType !== 1) return null;
+    const found = el.closest('input, textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"]');
+    if (!found) return null;
+    const tag = found.tagName;
+    if (tag === 'INPUT') {
+      const t = (found.type || 'text').toLowerCase();
+      if (['button','submit','reset','checkbox','radio','file','image','color','range','hidden'].includes(t)) return null;
+    }
+    return found;
+  };
+  const capture = (ev) => {
+    const ed = isEditableEl(ev.target);
+    if (!ed) return;
+    window.__kovaLastEditable = ed;
+    if (ed.tagName === 'INPUT' || ed.tagName === 'TEXTAREA') {
+      try {
+        window.__kovaLastSel = {
+          start: typeof ed.selectionStart === 'number' ? ed.selectionStart : ed.value.length,
+          end: typeof ed.selectionEnd === 'number' ? ed.selectionEnd : ed.value.length,
+        };
+        window.__kovaLastRange = null;
+      } catch (_) {}
+    } else {
+      try {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0) {
+          const r = sel.getRangeAt(0);
+          if (ed.contains(r.commonAncestorContainer)) {
+            window.__kovaLastRange = r.cloneRange();
+          }
+        }
+      } catch (_) {}
+    }
+  };
+  document.addEventListener('contextmenu', capture, true);
+  document.addEventListener('focusin', capture, true);
+  document.addEventListener('mouseup', capture, true);
+  document.addEventListener('keyup', capture, true);
+})();"#;
+
+pub fn normalize_windows_download_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn is_oauth_or_popup_url(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty()
+        || lower == "about:blank"
+        || lower.starts_with("about:blank")
+        || lower.starts_with("blob:")
+    {
+        return true;
+    }
+    const OAUTH_MARKERS: &[&str] = &[
+        "accounts.google.com/gsi/",
+        "accounts.google.com/o/oauth2/",
+        "accounts.google.com/v3/signin/",
+        "accounts.google.com/signin/",
+        "login.microsoftonline.com",
+        "appleid.apple.com/auth/",
+        "discord.com/oauth2/",
+        "github.com/login/oauth/",
+        "oauth",
+        "auth/popup",
+    ];
+    OAUTH_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+fn build_gemini_autofill_js(prompt: &str) -> String {
+    let prompt_json = serde_json::to_string(prompt).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"(() => {{
+  const prompt = {prompt_json};
+  if (!prompt || window.__kovaGeminiPromptSent === prompt) return;
+  window.__kovaGeminiPromptSent = prompt;
+  let attempts = 0;
+  const maxAttempts = 40;
+  const tryFill = () => {{
+    attempts++;
+    const composer = document.querySelector('rich-textarea .ql-editor, div[contenteditable="true"][role="textbox"], .ql-editor');
+    if (composer) {{
+      try {{
+        composer.focus();
+        const sel = window.getSelection();
+        if (sel) {{
+          const r = document.createRange();
+          r.selectNodeContents(composer);
+          r.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(r);
+        }}
+        let inserted = false;
+        try {{ inserted = document.execCommand('insertText', false, prompt); }} catch (_) {{}}
+        if (!inserted || !(composer.innerText || '').trim()) {{
+          composer.textContent = prompt;
+          composer.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: prompt }}));
+        }}
+        const sendBtn = document.querySelector('button[aria-label*="Send"], button.send-button, button[mattooltip*="Send"]');
+        if (sendBtn) {{
+          sendBtn.style.outline = '2px solid #38bdf8';
+          sendBtn.style.outlineOffset = '2px';
+          setTimeout(() => {{
+            try {{ sendBtn.style.outline = ''; sendBtn.style.outlineOffset = ''; }} catch (_) {{}}
+          }}, 4500);
+        }}
+        return;
+      }} catch (_) {{}}
+    }}
+    if (attempts < maxAttempts) setTimeout(tryFill, 250);
+  }};
+  tryFill();
+}})();"#
+    )
+}
+
 fn build_boot_prefs_js(state: &AppState) -> String {
     let yt = state
         .yt_prefs
@@ -333,13 +461,30 @@ pub fn unique_download_path(dir: &Path, filename: &str) -> PathBuf {
 }
 
 pub fn cancel_download(app: &AppHandle, state: &AppState, download_id: &str) -> Result<(), String> {
+    let mut snapshot_opt: Option<DownloadItem> = None;
     if let Ok(mut active) = state.active_downloads.lock() {
-        if let Some(item) = active.get_mut(download_id) {
+        if let Some(mut item) = active.remove(download_id) {
             item.status = "cancelled".to_string();
-            let snapshot = item.clone();
-            state.enqueue_db_write(DbWriteOp::UpsertDownload(snapshot.clone()));
-            let _ = app.emit_to("main", "download-updated", snapshot);
+            snapshot_opt = Some(item);
         }
+    }
+    if snapshot_opt.is_none() {
+        if let Ok(db) = state.db.lock() {
+            if let Ok(Some(mut item)) = db.get_download_by_id(download_id) {
+                item.status = "cancelled".to_string();
+                snapshot_opt = Some(item);
+            }
+        }
+    }
+    if let Some(snapshot) = snapshot_opt {
+        if !snapshot.filepath.is_empty() {
+            let partial = format!("{}.crdownload", snapshot.filepath);
+            let _ = fs::remove_file(&partial);
+        }
+        if let Ok(db) = state.db.lock() {
+            let _ = db.upsert_download(&snapshot);
+        }
+        let _ = app.emit_to("main", "download-updated", snapshot);
     }
     #[cfg(target_os = "windows")]
     {
@@ -377,6 +522,7 @@ pub fn emit_tab_updated(app: &AppHandle, tab: &TabRecord) {
         is_sleeping: tab.is_sleeping,
         is_playing_audio: tab.is_playing_audio,
         blocked_count: tab.blocked_count,
+        zoom_level: tab.zoom_level,
     };
     let _ = app.emit_to("main", "tab-updated", payload);
 }
@@ -390,14 +536,12 @@ pub fn invalidate_webview_geometry_cache(state: &AppState, wv_label: &str) {
     }
 }
 
-pub fn open_url_in_new_tab_immediate(app: &AppHandle, target_url: &str) {
+pub fn open_url_in_new_tab_with_id(app: &AppHandle, target_url: &str) -> Option<String> {
     let clean_url = target_url.trim().to_string();
     if clean_url.is_empty() || is_internal_or_error_url(&clean_url) {
-        return;
+        return None;
     }
-    let Some(state) = app.try_state::<AppState>() else {
-        return;
-    };
+    let state = app.try_state::<AppState>()?;
 
     let ws = state
         .active_workspace_id
@@ -500,10 +644,15 @@ pub fn open_url_in_new_tab_immediate(app: &AppHandle, target_url: &str) {
             "tabs-state-sync",
             TabsStateSyncPayload {
                 tabs: ws_tabs,
-                active_tab_id: Some(tab_id),
+                active_tab_id: Some(tab_id.clone()),
             },
         );
     }
+    Some(tab_id)
+}
+
+pub fn open_url_in_new_tab_immediate(app: &AppHandle, target_url: &str) {
+    let _ = open_url_in_new_tab_with_id(app, target_url);
 }
 
 fn resolve_tab_id_for_wv(state: &AppState, wv_label: &str) -> Option<String> {
@@ -910,6 +1059,10 @@ fn attach_native_webview2_hooks(
                     &HSTRING::from(KOVA_SEARCH_SKIN_JS),
                     None,
                 );
+                let _ = core.AddScriptToExecuteOnDocumentCreated(
+                    &HSTRING::from(KOVA_EDIT_TRACKER_JS),
+                    None,
+                );
             }
 
             // 1. Origin-validated Kova Search skin toggle receiver
@@ -1095,7 +1248,7 @@ fn attach_native_webview2_hooks(
             }
             stored_tokens.push(req_token);
 
-            // 3. HTML5 Fullscreen
+            // 3. HTML5 Fullscreen (exact physical GetClientRect bounds + bottom-right exit button safe)
             let app_fs = app_for_com.clone();
             let core_fs = core.clone();
             let mut fs_token: i64 = 0;
@@ -1109,17 +1262,81 @@ fn attach_native_webview2_hooks(
                             }
                             let fs = is_fs.as_bool();
                             if let Some(state) = app_fs.try_state::<AppState>() {
-                                if let Ok(mut g) = state.html_fullscreen.lock() {
-                                    *g = fs;
+                                if fs {
+                                    if let Some(win) = app_fs.get_window("main") {
+                                        let was_max = win.is_maximized().unwrap_or(false);
+                                        if let Ok(mut g) = state.pre_fullscreen_maximized.lock() {
+                                            *g = was_max;
+                                        }
+                                        let _ = win.set_fullscreen(true);
+                                    }
+                                    if let Ok(mut g) = state.html_fullscreen.lock() {
+                                        *g = true;
+                                    }
+                                    state.set_overlay_active(false);
+                                    let _ = app_fs.emit_to("main", "html-fullscreen-changed", true);
+                                    let active_lbl = state.active_tab_id.lock().ok().and_then(|g| {
+                                        g.as_deref().and_then(|tid| {
+                                            state.tab_webview_labels.lock().ok().and_then(|m| m.get(tid).cloned())
+                                        })
+                                    });
+                                    if let Some(lbl) = active_lbl {
+                                        invalidate_webview_geometry_cache(&state, &lbl);
+                                    }
+                                    apply_fullscreen_physical_bounds(&app_fs, &state);
+                                    let app_recheck = app_fs.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        tokio::time::sleep(Duration::from_millis(120)).await;
+                                        let _ = app_recheck.clone().run_on_main_thread(move || {
+                                            if let Some(st) = app_recheck.try_state::<AppState>() {
+                                                if st.html_fullscreen.lock().map(|g| *g).unwrap_or(false) {
+                                                    apply_fullscreen_physical_bounds(&app_recheck, &st);
+                                                }
+                                            }
+                                        });
+                                    });
+                                } else {
+                                    if let Ok(mut g) = state.html_fullscreen.lock() {
+                                        *g = false;
+                                    }
+                                    let restore_max = state
+                                        .pre_fullscreen_maximized
+                                        .lock()
+                                        .map(|g| *g)
+                                        .unwrap_or(false);
+                                    if let Some(win) = app_fs.get_window("main") {
+                                        let _ = win.set_fullscreen(false);
+                                        if restore_max {
+                                            let _ = win.maximize();
+                                        }
+                                    }
+                                    let _ = app_fs.emit_to("main", "html-fullscreen-changed", false);
+                                    let active_lbl = state.active_tab_id.lock().ok().and_then(|g| {
+                                        g.as_deref().and_then(|tid| {
+                                            state.tab_webview_labels.lock().ok().and_then(|m| m.get(tid).cloned())
+                                        })
+                                    });
+                                    if let Some(lbl) = active_lbl {
+                                        invalidate_webview_geometry_cache(&state, &lbl);
+                                    }
+                                    let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
+                                    let visible =
+                                        state.viewport_visible.lock().map(|g| *g).unwrap_or(true);
+                                    apply_safe_viewport_bounds(&app_fs, &state, &bounds, visible);
+                                    let app_recheck = app_fs.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        tokio::time::sleep(Duration::from_millis(120)).await;
+                                        let _ = app_recheck.clone().run_on_main_thread(move || {
+                                            if let Some(st) = app_recheck.try_state::<AppState>() {
+                                                if !st.html_fullscreen.lock().map(|g| *g).unwrap_or(false) {
+                                                    let b = st.viewport.lock().map(|g| *g).unwrap_or_default();
+                                                    let v = st.viewport_visible.lock().map(|g| *g).unwrap_or(true);
+                                                    apply_safe_viewport_bounds(&app_recheck, &st, &b, v);
+                                                }
+                                            }
+                                        });
+                                    });
                                 }
-                                if let Some(win) = app_fs.get_window("main") {
-                                    let _ = win.set_fullscreen(fs);
-                                }
-                                let _ = app_fs.emit_to("main", "html-fullscreen-changed", fs);
-                                let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
-                                let visible =
-                                    state.viewport_visible.lock().map(|g| *g).unwrap_or(true);
-                                apply_safe_viewport_bounds(&app_fs, &state, &bounds, visible);
                             }
                             Ok(())
                         },
@@ -1128,6 +1345,39 @@ fn attach_native_webview2_hooks(
                 );
             }
             stored_tokens.push(fs_token);
+
+            // 3b. ZoomFactorChanged (keeps Omnibox zoom pill synced with Ctrl+MouseWheel)
+            let app_zm = app_for_com.clone();
+            let lbl_zm = wv_label_for_com.clone();
+            let ctrl_zm = controller.clone();
+            let mut zm_token: i64 = 0;
+            unsafe {
+                let _ = controller.add_ZoomFactorChanged(
+                    &webview2_com::ZoomFactorChangedEventHandler::create(Box::new(
+                        move |_sender, _args| {
+                            let mut zf = 1.0f64;
+                            if ctrl_zm.ZoomFactor(&mut zf).is_ok() {
+                                let clamped = zf.clamp(0.5, 2.5);
+                                if let Some(state) = app_zm.try_state::<AppState>() {
+                                    if let Some(tid) = resolve_tab_id_for_wv(&state, &lbl_zm) {
+                                        if let Ok(mut tabs) = state.tabs.lock() {
+                                            if let Some(tab) = tabs.get_mut(&tid) {
+                                                if (tab.zoom_level - clamped).abs() > 0.005 {
+                                                    tab.zoom_level = clamped;
+                                                    emit_tab_updated(&app_zm, tab);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(())
+                        },
+                    )),
+                    &mut zm_token,
+                );
+            }
+            stored_tokens.push(zm_token);
 
             // 4. SPA SourceChanged
             let app_src = app_for_com.clone();
@@ -1453,7 +1703,9 @@ fn attach_native_webview2_hooks(
                             let clean_name = sanitize_download_filename(&raw_name);
                             let dl_dir = resolve_downloads_dir(&app_dl_hook);
                             let dest_path = unique_download_path(&dl_dir, &clean_name);
-                            let dest_str = dest_path.to_string_lossy().to_string();
+                            let dest_str = normalize_windows_download_path(
+                                &dest_path.to_string_lossy(),
+                            );
                             let final_filename = dest_path
                                 .file_name()
                                 .and_then(|s| s.to_str())
@@ -1580,11 +1832,23 @@ fn attach_native_webview2_hooks(
                                     let mut tot = 0i64;
                                     let _ = op_state.BytesReceived(&mut rx);
                                     let _ = op_state.TotalBytesToReceive(&mut tot);
-                                    let disk_size = fs::metadata(&dest_state)
+                                    let mut auth_pw = PWSTR::null();
+                                    let authoritative_path = if op_state.ResultFilePath(&mut auth_pw).is_ok() {
+                                        let s = normalize_windows_download_path(&take_pwstr(auth_pw));
+                                        if s.is_empty() {
+                                            normalize_windows_download_path(&dest_state.to_string_lossy())
+                                        } else {
+                                            s
+                                        }
+                                    } else {
+                                        normalize_windows_download_path(&dest_state.to_string_lossy())
+                                    };
+                                    let auth_pb = PathBuf::from(&authoritative_path);
+                                    let disk_size = fs::metadata(&auth_pb)
                                         .map(|m| m.len() as i64)
                                         .unwrap_or(0);
                                     eprintln!(
-                                        "[kova-dl] StateChanged id={dl_id_state} status={status_str} rx={rx} tot={tot} disk={disk_size}"
+                                        "[kova-dl] StateChanged id={dl_id_state} status={status_str} path={authoritative_path} rx={rx} tot={tot} disk={disk_size}"
                                     );
 
                                     if let Some(state) = app_state_cb.try_state::<AppState>() {
@@ -1602,6 +1866,12 @@ fn attach_native_webview2_hooks(
                                                 }
                                                 let resolved_total = tot.max(rx).max(disk_size);
                                                 item.status = status_str.to_string();
+                                                if status_str == "completed" {
+                                                    item.filepath = authoritative_path.clone();
+                                                    if let Some(fname) = auth_pb.file_name().and_then(|s| s.to_str()) {
+                                                        item.filename = fname.to_string();
+                                                    }
+                                                }
                                                 item.received_bytes = if status_str == "completed" {
                                                     resolved_total
                                                 } else {
@@ -1611,9 +1881,9 @@ fn attach_native_webview2_hooks(
                                                 item
                                             });
                                         if let Some(item) = final_item {
-                                            state.enqueue_db_write(DbWriteOp::UpsertDownload(
-                                                item.clone(),
-                                            ));
+                                            if let Ok(db) = state.db.lock() {
+                                                let _ = db.upsert_download(&item);
+                                            }
                                             let _ = app_state_cb.emit_to(
                                                 "main",
                                                 "download-updated",
@@ -1637,8 +1907,9 @@ fn attach_native_webview2_hooks(
                 stored_tokens.push(dl_token);
             }
 
-            // 8c. Native WebView2 NewWindowRequested (Google Account / target="_blank" / iframe links)
+            // 8c. Native WebView2 NewWindowRequested (Shield pop-under filter + OAuth/GSI popups + target="_blank")
             let app_nw = app_for_com.clone();
+            let lbl_nw = wv_label_for_com.clone();
             let mut nw_token: i64 = 0;
             unsafe {
                 let _ = core.add_NewWindowRequested(
@@ -1653,12 +1924,31 @@ fn attach_native_webview2_hooks(
                             String::new()
                         };
                         let trimmed = uri.trim().to_string();
-                        if trimmed.is_empty()
-                            || trimmed.eq_ignore_ascii_case("about:blank")
-                            || trimmed.to_ascii_lowercase().starts_with("blob:")
-                            || KovaShield::is_direct_download_url(&trimmed)
-                        {
-                            // Allow OAuth/JS-scripted popups & blob downloads to proceed naturally
+                        let is_oauth = is_oauth_or_popup_url(&trimmed);
+                        let is_dl = KovaShield::is_direct_download_url(&trimmed);
+
+                        // Check Kova Shield pop-under/ad blocking FIRST for non-OAuth, non-download URLs
+                        if !is_oauth && !is_dl {
+                            if let Some(st) = app_nw.try_state::<AppState>() {
+                                let page_url = resolve_tab_id_for_wv(&st, &lbl_nw)
+                                    .and_then(|tid| get_last_requested_url(&st, &tid))
+                                    .unwrap_or_default();
+                                if let Ok(shield) = st.shield.read() {
+                                    if shield.classify_request(&trimmed, &page_url).is_some() {
+                                        let _ = args.SetHandled(true);
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                        }
+
+                        let mut has_size = BOOL(0);
+                        if let Ok(features) = args.WindowFeatures() {
+                            let _ = features.HasSize(&mut has_size);
+                        }
+
+                        if is_oauth || is_dl || has_size.as_bool() {
+                            // Keep window.opener / postMessage alive for Google GSI, OAuth, sized popups & blob downloads
                             let _ = args.SetHandled(false);
                         } else {
                             let _ = args.SetHandled(true);
@@ -2099,6 +2389,18 @@ fn spawn_raw_webview(
 
                     if state.privacy_blur.lock().map(|g| *g).unwrap_or(false) {
                         let _ = webview.eval(PRIVACY_BLUR_ON_JS);
+                    }
+
+                    // One-time Ask Gemini auto-fill if a pending prompt is stored for this tab
+                    if page_url.starts_with("https://gemini.google.com") {
+                        let pending_prompt = state
+                            .pending_ai_prompts
+                            .lock()
+                            .ok()
+                            .and_then(|mut map| map.remove(&tid));
+                        if let Some(prompt) = pending_prompt {
+                            let _ = webview.eval(build_gemini_autofill_js(&prompt));
+                        }
                     }
 
                     // Inject cached enabled Userscripts & fallback Chrome extension content scripts (0 SQLite locks)
@@ -2573,9 +2875,19 @@ pub fn zoom_tab_webview(
     tab_id: &str,
     zoom_level: f64,
 ) -> Result<(), String> {
+    let clamped = zoom_level.clamp(0.5, 2.5);
     if let Some(wv) = get_tab_webview(app, state, tab_id) {
-        wv.set_zoom(zoom_level.clamp(0.25, 3.0))
+        #[cfg(target_os = "windows")]
+        {
+            wv.with_webview(move |pwv| unsafe {
+                let _ = pwv.controller().SetZoomFactor(clamped);
+            })
             .map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            wv.set_zoom(clamped).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -2819,12 +3131,84 @@ fn set_webview_bounds_and_visibility(
     }
 }
 
+pub fn apply_fullscreen_physical_bounds(app: &AppHandle, state: &AppState) {
+    let active_lbl = state.active_tab_id.lock().ok().and_then(|g| {
+        g.as_deref().and_then(|tid| {
+            state
+                .tab_webview_labels
+                .lock()
+                .ok()
+                .and_then(|m| m.get(tid).cloned())
+        })
+    });
+    let Some(win) = app.get_window("main") else {
+        return;
+    };
+    let (phys_w, phys_h) = window_win32::get_window_client_rect(&win).unwrap_or_else(|| {
+        let sz = win.inner_size().unwrap_or(tauri::PhysicalSize { width: 1920, height: 1080 });
+        (sz.width as i32, sz.height as i32)
+    });
+    if phys_w < 100 || phys_h < 100 {
+        return;
+    }
+
+    for (label, webview) in app.webviews() {
+        if label == "main" {
+            continue;
+        }
+        let is_active = active_lbl.as_deref() == Some(label.as_str());
+        if is_active {
+            let _ = webview.show();
+            #[cfg(target_os = "windows")]
+            {
+                let _ = webview.with_webview(move |pwv| unsafe {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+                    use windows::Win32::Foundation::{HWND, RECT};
+                    use windows::Win32::Graphics::Gdi::{
+                        InvalidateRect, RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE,
+                        RDW_UPDATENOW,
+                    };
+                    let ctrl = pwv.controller();
+                    let _ = ctrl.SetBounds(RECT {
+                        left: 0,
+                        top: 0,
+                        right: phys_w,
+                        bottom: phys_h,
+                    });
+                    let _ = ctrl.SetIsVisible(true);
+                    let _ = ctrl.NotifyParentWindowPositionChanged();
+                    let _ = ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                    let mut parent = HWND::default();
+                    if ctrl.ParentWindow(&mut parent).is_ok() && !parent.0.is_null() {
+                        let _ = InvalidateRect(Some(parent), None, false);
+                        let _ = RedrawWindow(
+                            Some(parent),
+                            None,
+                            None,
+                            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                        );
+                    }
+                });
+            }
+            if let Ok(mut vc) = state.webview_visibility_cache.lock() {
+                vc.insert(label, true);
+            }
+        } else {
+            set_webview_bounds_and_visibility(state, &label, &webview, None, false);
+        }
+    }
+}
+
 pub fn apply_safe_viewport_bounds(
     app: &AppHandle,
     state: &AppState,
     bounds: &ViewportBounds,
     visible: bool,
 ) {
+    if state.html_fullscreen.lock().map(|g| *g).unwrap_or(false) {
+        apply_fullscreen_physical_bounds(app, state);
+        return;
+    }
     let overlay_active = state.is_overlay_active();
     let effective_visible = visible && !overlay_active;
     let (safe_x, safe_y, safe_w, safe_h) = compute_safe_bounds(app, state, bounds);
@@ -2927,24 +3311,23 @@ pub fn handle_window_resized(app: &AppHandle, physical_w: u32, physical_h: u32) 
     let lh = (physical_h as f64) / scale;
 
     let is_fs = state.html_fullscreen.lock().map(|g| *g).unwrap_or(false);
-    let (sidebar_w, ai_w) = if is_fs {
-        (0.0, 0.0)
-    } else {
-        state
-            .chrome_layout
-            .lock()
-            .ok()
-            .map(|l| {
-                let sw = if l.layout_mode == "vertical" && !l.sidebar_collapsed {
-                    240.0
-                } else {
-                    0.0
-                };
-                let aw = 0.0;
-                (sw, aw)
-            })
-            .unwrap_or((0.0, 0.0))
-    };
+    if is_fs {
+        apply_fullscreen_physical_bounds(app, &state);
+        return;
+    }
+    let (sidebar_w, ai_w) = state
+        .chrome_layout
+        .lock()
+        .ok()
+        .map(|l| {
+            let sw = if l.layout_mode == "vertical" && !l.sidebar_collapsed {
+                240.0
+            } else {
+                0.0
+            };
+            (sw, 0.0)
+        })
+        .unwrap_or((0.0, 0.0));
     let top_h = state.min_chrome_height();
 
     let bounds = ViewportBounds {
@@ -3833,18 +4216,145 @@ pub fn page_edit_action_webview(
     state: &AppState,
     tab_id: &str,
     action: &str,
+    selection_text: Option<String>,
 ) -> Result<(), String> {
     let wv = get_tab_webview(app, state, tab_id)
         .ok_or_else(|| format!("WebView for tab '{tab_id}' not found"))?;
-    let js = match action {
-        "cut" => "document.execCommand('cut');",
-        "copy" => "document.execCommand('copy');",
-        "paste" => "document.execCommand('paste');",
-        "selectAll" => "document.execCommand('selectAll');",
-        "print" => "window.print();",
-        _ => return Err(format!("Unsupported page action: {action}")),
-    };
-    wv.eval(js).map_err(|e| e.to_string())
+
+    // Copy directly via native Win32 clipboard (instant, zero focus race)
+    if action == "copy" {
+        if let Some(ref sel) = selection_text {
+            if !sel.is_empty() {
+                window_win32::write_clipboard_text(sel)?;
+                return Ok(());
+            }
+        }
+    }
+
+    // Ensure overlay is cleared and child WebView2 regains focus before DOM edit actions
+    state.set_overlay_active(false);
+    let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
+    apply_safe_viewport_bounds(app, state, &bounds, true);
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = wv.with_webview(|pwv| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+            let _ = pwv.controller().MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        });
+    }
+
+    match action {
+        "copy" => {
+            wv.eval("document.execCommand('copy');").map_err(|e| e.to_string())
+        }
+        "paste" => {
+            let clip_text = window_win32::read_clipboard_text()?;
+            let text_json = serde_json::to_string(&clip_text).map_err(|e| e.to_string())?;
+            let js = format!(
+                r#"(() => {{
+  const text = {text_json};
+  const el = window.__kovaLastEditable || document.activeElement;
+  if (!el) return;
+  try {{ el.focus(); }} catch (_) {{}}
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {{
+    const saved = window.__kovaLastSel;
+    const start = (saved && typeof saved.start === 'number') ? saved.start : (typeof el.selectionStart === 'number' ? el.selectionStart : el.value.length);
+    const end = (saved && typeof saved.end === 'number') ? saved.end : (typeof el.selectionEnd === 'number' ? el.selectionEnd : el.value.length);
+    const val = el.value || '';
+    const next = val.slice(0, start) + text + val.slice(end);
+    const proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(el, next); else el.value = next;
+    try {{ el.setSelectionRange(start + text.length, start + text.length); }} catch (_) {{}}
+    el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertFromPaste', data: text }}));
+    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+    window.__kovaLastSel = {{ start: start + text.length, end: start + text.length }};
+  }} else if (el.isContentEditable || el.getAttribute('role') === 'textbox') {{
+    const sel = window.getSelection();
+    if (sel && window.__kovaLastRange && el.contains(window.__kovaLastRange.commonAncestorContainer)) {{
+      sel.removeAllRanges();
+      sel.addRange(window.__kovaLastRange);
+    }}
+    let ok = false;
+    try {{ ok = document.execCommand('insertText', false, text); }} catch (_) {{}}
+    if (!ok && sel && sel.rangeCount > 0) {{
+      const r = sel.getRangeAt(0);
+      r.deleteContents();
+      const tn = document.createTextNode(text);
+      r.insertNode(tn);
+      r.setStartAfter(tn);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertFromPaste', data: text }}));
+    }}
+  }}
+}})();"#
+            );
+            wv.eval(&js).map_err(|e| e.to_string())
+        }
+        "cut" => {
+            if let Some(ref sel) = selection_text {
+                if !sel.is_empty() {
+                    window_win32::write_clipboard_text(sel)?;
+                }
+            }
+            let js = r#"(() => {
+  const el = window.__kovaLastEditable || document.activeElement;
+  if (!el) return;
+  try { el.focus(); } catch (_) {}
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    const saved = window.__kovaLastSel;
+    const start = (saved && typeof saved.start === 'number') ? saved.start : (typeof el.selectionStart === 'number' ? el.selectionStart : 0);
+    const end = (saved && typeof saved.end === 'number') ? saved.end : (typeof el.selectionEnd === 'number' ? el.selectionEnd : 0);
+    if (end > start) {
+      const val = el.value || '';
+      const next = val.slice(0, start) + val.slice(end);
+      const proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, next); else el.value = next;
+      try { el.setSelectionRange(start, start); } catch (_) {}
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteByCut' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      window.__kovaLastSel = { start, end: start };
+    }
+  } else {
+    const sel = window.getSelection();
+    if (sel && window.__kovaLastRange && el.contains(window.__kovaLastRange.commonAncestorContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(window.__kovaLastRange);
+    }
+    try { document.execCommand('delete'); } catch (_) {}
+  }
+})();"#;
+            wv.eval(js).map_err(|e| e.to_string())
+        }
+        "selectAll" => {
+            let js = r#"(() => {
+  const el = window.__kovaLastEditable || document.activeElement;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+    try { el.focus(); el.select(); } catch (_) {}
+  } else if (el && el.isContentEditable) {
+    try {
+      el.focus();
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    } catch (_) {}
+  } else {
+    try { document.execCommand('selectAll'); } catch (_) {}
+  }
+})();"#;
+            wv.eval(js).map_err(|e| e.to_string())
+        }
+        "print" => wv.eval("window.print();").map_err(|e| e.to_string()),
+        _ => Err(format!("Unsupported page action: {action}")),
+    }
 }
 
 pub fn open_split_view_internal(
@@ -3961,4 +4471,43 @@ pub fn set_privacy_blur_internal(app: &AppHandle, state: &AppState, enabled: boo
     }
     apply_privacy_blur_to_webviews(app, enabled);
     let _ = app.emit_to("main", "privacy-blur-changed", enabled);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oauth_and_gsi_popups_match() {
+        assert!(is_oauth_or_popup_url("about:blank"));
+        assert!(is_oauth_or_popup_url(""));
+        assert!(is_oauth_or_popup_url("blob:https://example.com/123"));
+        assert!(is_oauth_or_popup_url("https://accounts.google.com/gsi/transform?client_id=x"));
+        assert!(is_oauth_or_popup_url("https://accounts.google.com/gsi/select"));
+        assert!(is_oauth_or_popup_url("https://accounts.google.com/o/oauth2/v2/auth"));
+        assert!(is_oauth_or_popup_url("https://accounts.google.com/v3/signin/identifier"));
+        assert!(is_oauth_or_popup_url("https://login.microsoftonline.com/common/oauth2"));
+        assert!(is_oauth_or_popup_url("https://appleid.apple.com/auth/authorize"));
+        assert!(is_oauth_or_popup_url("https://discord.com/oauth2/authorize"));
+        assert!(is_oauth_or_popup_url("https://github.com/login/oauth/authorize"));
+        assert!(!is_oauth_or_popup_url("https://myaccount.google.com/"));
+        assert!(!is_oauth_or_popup_url("https://www.youtube.com/watch?v=abc"));
+        assert!(!is_oauth_or_popup_url("https://github.com/Sukarexe/kova-browser"));
+    }
+
+    #[test]
+    fn normalizes_windows_extended_paths() {
+        assert_eq!(
+            normalize_windows_download_path(r"\\?\C:\Users\me\Downloads\photo.png"),
+            r"C:\Users\me\Downloads\photo.png"
+        );
+        assert_eq!(
+            normalize_windows_download_path(r"\\?\UNC\server\share\file.zip"),
+            r"\\server\share\file.zip"
+        );
+        assert_eq!(
+            normalize_windows_download_path(r"C:\Users\me\Downloads\صورة.jpg"),
+            r"C:\Users\me\Downloads\صورة.jpg"
+        );
+    }
 }

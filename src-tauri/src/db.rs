@@ -341,6 +341,10 @@ impl Database {
             ("uiLanguage", "en"),
             ("bookmarksBarVisible", "false"),
             ("shieldFiltersUpdatedAt", "0"),
+            ("startBackdrop", "obsidian-sky"),
+            ("startCustomBg", ""),
+            ("startShowClock", "true"),
+            ("startShowShortcuts", "true"),
         ];
         for (k, v) in defaults_settings {
             self.conn
@@ -349,6 +353,25 @@ impl Database {
                     params![k, v],
                 )
                 .map_err(|e| e.to_string())?;
+        }
+
+        // Keep ONLY real web search engines
+        let _ = self.conn.execute(
+            "DELETE FROM search_engines WHERE id IN ('youtube', 'github')",
+            [],
+        );
+        let engines = [
+            ("google", "g", "Kova Search", "https://www.google.com/search?q="),
+            ("duckduckgo", "d", "DuckDuckGo", "https://duckduckgo.com/?q="),
+            ("bing", "b", "Bing", "https://www.bing.com/search?q="),
+            ("brave", "br", "Brave Search", "https://search.brave.com/search?q="),
+        ];
+        for (id, kw, name, tmpl) in engines {
+            let _ = self.conn.execute(
+                "INSERT INTO search_engines (id, keyword, name, url_template) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, url_template = excluded.url_template",
+                params![id, kw, name, tmpl],
+            );
         }
 
         Ok(())
@@ -871,13 +894,24 @@ impl Database {
             .prepare(
                 "SELECT id, url, title, favicon, visit_count, last_visited
                  FROM history
-                 WHERE url LIKE 'http://%' OR url LIKE 'https://%'
+                 WHERE (url LIKE 'http://%' OR url LIKE 'https://%')
+                   AND url NOT LIKE 'http://localhost%'
+                   AND url NOT LIKE 'https://localhost%'
+                   AND url NOT LIKE 'http://127.0.0.1%'
+                   AND url NOT LIKE 'https://127.0.0.1%'
+                   AND url NOT LIKE 'http://0.0.0.0%'
+                   AND url NOT LIKE 'https://0.0.0.0%'
+                   AND url NOT LIKE '%accounts.google.com/gsi/%'
+                   AND url NOT LIKE '%/oauth%'
+                   AND url NOT LIKE '%/login/oauth%'
+                   AND url NOT LIKE '%/signin%'
                  ORDER BY visit_count DESC, last_visited DESC
                  LIMIT ?1",
             )
             .map_err(|e| e.to_string())?;
+        let fetch_limit = (limit * 3).max(limit);
         let rows = stmt
-            .query_map(params![limit], |row| {
+            .query_map(params![fetch_limit], |row| {
                 Ok(HistoryItem {
                     id: row.get(0)?,
                     url: row.get(1)?,
@@ -888,7 +922,26 @@ impl Database {
                 })
             })
             .map_err(|e| e.to_string())?;
-        Ok(rows.filter_map(Result::ok).collect())
+        let mut out = Vec::new();
+        for item in rows.filter_map(Result::ok) {
+            if let Ok(parsed) = url::Url::parse(&item.url) {
+                if let Some(host) = parsed.host_str() {
+                    let h = host.to_ascii_lowercase();
+                    if h == "localhost"
+                        || h.ends_with(".local")
+                        || h.parse::<std::net::IpAddr>().is_ok()
+                        || h.starts_with('[')
+                    {
+                        continue;
+                    }
+                    out.push(item);
+                    if out.len() >= limit as usize {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn insert_imported_bookmark(&self, title: &str, url: &str) -> Result<bool, String> {
@@ -987,12 +1040,54 @@ impl Database {
         Ok(rows.filter_map(Result::ok).collect())
     }
 
+    pub fn mark_stale_downloads_interrupted(&self) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE downloads SET status = 'interrupted' WHERE status IN ('in_progress', 'downloading')",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_download_by_id(&self, id: &str) -> Result<Option<DownloadItem>, String> {
+        self.conn
+            .query_row(
+                "SELECT id, url, filename, filepath, total_bytes, received_bytes, status, started_at
+                 FROM downloads WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(DownloadItem {
+                        id: row.get(0)?,
+                        url: row.get(1)?,
+                        filename: row.get(2)?,
+                        filepath: row.get(3)?,
+                        total_bytes: row.get(4)?,
+                        received_bytes: row.get(5)?,
+                        status: row.get(6)?,
+                        started_at: row.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn delete_download(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM downloads WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn upsert_download(&self, item: &DownloadItem) -> Result<(), String> {
         self.conn
             .execute(
                 "INSERT INTO downloads (id, url, filename, filepath, total_bytes, received_bytes, status, started_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET
+                   filename = excluded.filename,
+                   filepath = excluded.filepath,
                    total_bytes = excluded.total_bytes,
                    received_bytes = excluded.received_bytes,
                    status = excluded.status",

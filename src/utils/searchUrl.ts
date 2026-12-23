@@ -7,7 +7,6 @@ export interface SearchEngineDef {
   shortLabel: string;
   placeholder: string;
   buildUrl: (query: string) => string;
-  // Backward-compatible aliases for existing components
   name: string;
   short: string;
   template: string;
@@ -43,26 +42,6 @@ export const SEARCH_ENGINES: Record<SearchEngineId, SearchEngineDef> = {
     placeholder: "Search with Kova or enter a URL…",
     buildUrl: (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`,
   },
-  youtube: {
-    id: "youtube",
-    label: "YouTube",
-    shortLabel: "YT",
-    name: "YouTube",
-    short: "YT",
-    template: "https://www.youtube.com/results?search_query=",
-    placeholder: "Search YouTube videos or enter URL…",
-    buildUrl: (q) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
-  },
-  github: {
-    id: "github",
-    label: "GitHub",
-    shortLabel: "GH",
-    name: "GitHub",
-    short: "GH",
-    template: "https://github.com/search?q=",
-    placeholder: "Search GitHub repositories or enter URL…",
-    buildUrl: (q) => `https://github.com/search?q=${encodeURIComponent(q)}`,
-  },
   duckduckgo: {
     id: "duckduckgo",
     label: "DuckDuckGo",
@@ -73,7 +52,34 @@ export const SEARCH_ENGINES: Record<SearchEngineId, SearchEngineDef> = {
     placeholder: "Search privately with DuckDuckGo…",
     buildUrl: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}`,
   },
+  bing: {
+    id: "bing",
+    label: "Bing",
+    shortLabel: "Bing",
+    name: "Bing",
+    short: "Bing",
+    template: "https://www.bing.com/search?q=",
+    placeholder: "Search with Bing or enter a URL…",
+    buildUrl: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}`,
+  },
+  brave: {
+    id: "brave",
+    label: "Brave Search",
+    shortLabel: "Brave",
+    name: "Brave Search",
+    short: "Brave",
+    template: "https://search.brave.com/search?q=",
+    placeholder: "Search with Brave or enter a URL…",
+    buildUrl: (q) => `https://search.brave.com/search?q=${encodeURIComponent(q)}`,
+  },
 };
+
+export const SEARCH_ENGINE_ORDER: SearchEngineId[] = [
+  "google",
+  "duckduckgo",
+  "bing",
+  "brave",
+];
 
 export function resolveInputToUrl(
   raw: string,
@@ -92,7 +98,6 @@ export function resolveInputToUrl(
     return `http://${input}`;
   }
 
-  // Anything containing whitespace is always a search query (e.g. "node.js tutorial")
   if (!/\s/.test(input)) {
     const hostPart = input.split(/[/?#]/, 1)[0].split(":", 1)[0];
     const dotIdx = hostPart.lastIndexOf(".");

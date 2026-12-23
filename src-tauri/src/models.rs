@@ -52,6 +52,7 @@ pub struct TabUpdatedPayload {
     pub is_sleeping: bool,
     pub is_playing_audio: bool,
     pub blocked_count: u64,
+    pub zoom_level: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

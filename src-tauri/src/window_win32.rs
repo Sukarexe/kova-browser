@@ -353,3 +353,110 @@ pub fn purge_working_set() {
         }
     }
 }
+
+pub fn get_window_client_rect(window: &Window) -> Option<(i32, i32)> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+        let hwnd = window.hwnd().ok()?;
+        let mut rect = RECT::default();
+        unsafe {
+            if GetClientRect(hwnd, &mut rect).is_ok() {
+                let w = rect.right - rect.left;
+                let h = rect.bottom - rect.top;
+                if w > 0 && h > 0 {
+                    return Some((w, h));
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+    None
+}
+
+pub fn read_clipboard_text() -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::Foundation::HGLOBAL;
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        };
+        use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+        const CF_UNICODETEXT: u32 = 13;
+
+        if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
+            return Ok(String::new());
+        }
+        OpenClipboard(None).map_err(|e| format!("Failed opening clipboard: {e}"))?;
+        let result = (|| -> Result<String, String> {
+            let handle = GetClipboardData(CF_UNICODETEXT)
+                .map_err(|e| format!("Failed reading clipboard: {e}"))?;
+            if handle.0.is_null() {
+                return Ok(String::new());
+            }
+            let hglobal = HGLOBAL(handle.0);
+            let ptr = GlobalLock(hglobal) as *const u16;
+            if ptr.is_null() {
+                return Ok(String::new());
+            }
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let text = String::from_utf16_lossy(slice);
+            let _ = GlobalUnlock(hglobal);
+            Ok(text)
+        })();
+        let _ = CloseClipboard();
+        return result;
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(String::new())
+}
+
+pub fn write_clipboard_text(text: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::Foundation::{GlobalFree, HANDLE};
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+        const CF_UNICODETEXT: u32 = 13;
+
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        wide.push(0);
+        let byte_len = wide.len() * std::mem::size_of::<u16>();
+
+        OpenClipboard(None).map_err(|e| format!("Failed opening clipboard: {e}"))?;
+        let result = (|| -> Result<(), String> {
+            EmptyClipboard().map_err(|e| format!("Failed emptying clipboard: {e}"))?;
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len)
+                .map_err(|e| format!("GlobalAlloc failed: {e}"))?;
+            let dest = GlobalLock(hmem) as *mut u16;
+            if dest.is_null() {
+                let _ = GlobalFree(Some(hmem));
+                return Err("GlobalLock failed".to_string());
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), dest, wide.len());
+            let _ = GlobalUnlock(hmem);
+            if let Err(e) = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(hmem.0))) {
+                let _ = GlobalFree(Some(hmem));
+                return Err(format!("SetClipboardData failed: {e}"));
+            }
+            Ok(())
+        })();
+        let _ = CloseClipboard();
+        return result;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = text;
+        Ok(())
+    }
+}

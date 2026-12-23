@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { parseKovaSearchQuery, resolveInputToUrl } from "./searchUrl.ts";
+import { SEARCH_ENGINES, parseKovaSearchQuery, resolveInputToUrl } from "./searchUrl.ts";
+
+// Only genuine web search engines (no YouTube or GitHub)
+const engineKeys = Object.keys(SEARCH_ENGINES).sort();
+assert.deepEqual(engineKeys, ["bing", "brave", "duckduckgo", "google"]);
+assert.equal("youtube" in SEARCH_ENGINES, false);
+assert.equal("github" in SEARCH_ENGINES, false);
 
 // Empty/whitespace -> null
 assert.equal(resolveInputToUrl("", "google"), null);
@@ -40,15 +46,19 @@ assert.equal(
   resolveInputToUrl("node.js tutorial", "google"),
   "https://www.google.com/search?q=node.js%20tutorial"
 );
-assert.equal(
-  resolveInputToUrl("file.txt", "google"),
-  "https://www.google.com/search?q=file.txt"
-);
 
-// Alternate engine routing
+// Alternate real search engine routing
 assert.equal(
-  resolveInputToUrl("rust async", "youtube"),
-  "https://www.youtube.com/results?search_query=rust%20async"
+  resolveInputToUrl("rust async", "duckduckgo"),
+  "https://duckduckgo.com/?q=rust%20async"
+);
+assert.equal(
+  resolveInputToUrl("rust async", "bing"),
+  "https://www.bing.com/search?q=rust%20async"
+);
+assert.equal(
+  resolveInputToUrl("rust async", "brave"),
+  "https://search.brave.com/search?q=rust%20async"
 );
 
 // parseKovaSearchQuery

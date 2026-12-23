@@ -441,7 +441,13 @@ pub fn close_tab(
 
     let removed = state.tabs.lock().map_err(|e| e.to_string())?.remove(&tab_id);
     if let Some(tab) = removed {
-        state.closed_tabs.lock().map_err(|e| e.to_string())?.push(tab);
+        if let Ok(mut closed) = state.closed_tabs.lock() {
+            closed.push(tab);
+            if closed.len() > 20 {
+                let excess = closed.len() - 20;
+                closed.drain(0..excess);
+            }
+        }
     }
     if let Ok(mut hm) = state.tab_history.lock() {
         hm.remove(&tab_id);
@@ -721,18 +727,43 @@ pub fn reorder_tabs(state: State<'_, AppState>, ordered_ids: Vec<String>) -> Res
 }
 
 #[tauri::command]
+pub fn close_other_tabs(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    keep_tab_id: String,
+) -> Result<Vec<TabRecord>, String> {
+    let ws = state.active_workspace_id.lock().map_err(|e| e.to_string())?.clone();
+    let to_close: Vec<String> = {
+        let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
+        tabs.values()
+            .filter(|t| t.workspace_id == ws && t.id != keep_tab_id && !t.is_pinned)
+            .map(|t| t.id.clone())
+            .collect()
+    };
+    for tid in to_close {
+        let _ = close_tab(app.clone(), state.clone(), tid);
+    }
+    let _ = activate_tab(app, state.clone(), keep_tab_id);
+    sorted_workspace_tabs(&state, &ws)
+}
+
+#[tauri::command]
 pub fn zoom_tab(
     app: AppHandle,
     state: State<'_, AppState>,
     tab_id: String,
     zoom_level: f64,
 ) -> Result<f64, String> {
-    let clamped = zoom_level.clamp(0.25, 3.0);
+    let clamped = zoom_level.clamp(0.5, 2.5);
     webview_manager::zoom_tab_webview(&app, &state, &tab_id, clamped)?;
-    if let Ok(mut tabs) = state.tabs.lock() {
-        if let Some(t) = tabs.get_mut(&tab_id) {
+    let updated = state.tabs.lock().ok().and_then(|mut tabs| {
+        tabs.get_mut(&tab_id).map(|t| {
             t.zoom_level = clamped;
-        }
+            t.clone()
+        })
+    });
+    if let Some(tab) = updated {
+        webview_manager::emit_tab_updated(&app, &tab);
     }
     Ok(clamped)
 }
@@ -1047,12 +1078,52 @@ pub fn get_downloads(state: State<'_, AppState>) -> Result<Vec<DownloadItem>, St
 
 #[tauri::command]
 pub fn clear_downloads(state: State<'_, AppState>) -> Result<(), String> {
+    if let Ok(mut active) = state.active_downloads.lock() {
+        active.clear();
+    }
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.clear_downloads()
 }
 
 #[tauri::command]
-pub fn open_download_file(filepath: String) -> Result<(), String> {
+pub fn remove_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    if let Ok(mut active) = state.active_downloads.lock() {
+        active.remove(&id);
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.delete_download(&id)
+}
+
+fn resolve_existing_download_path(
+    state: &State<'_, AppState>,
+    id: Option<&str>,
+    fallback_filepath: &str,
+) -> Result<std::path::PathBuf, String> {
+    let mut candidate = fallback_filepath.to_string();
+    if let Some(dl_id) = id {
+        if let Ok(db) = state.db.lock() {
+            if let Ok(Some(item)) = db.get_download_by_id(dl_id) {
+                if !item.filepath.trim().is_empty() {
+                    candidate = item.filepath;
+                }
+            }
+        }
+    }
+    let normalized = webview_manager::normalize_windows_download_path(&candidate);
+    let path = std::path::PathBuf::from(&normalized);
+    if !path.exists() {
+        return Err("FILE_NOT_FOUND".to_string());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub fn open_download_file(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    filepath: String,
+) -> Result<(), String> {
+    let resolved = resolve_existing_download_path(&state, id.as_deref(), &filepath)?;
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::Foundation::HWND;
@@ -1060,31 +1131,48 @@ pub fn open_download_file(filepath: String) -> Result<(), String> {
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         use windows_core::{w, HSTRING};
 
-        let target = HSTRING::from(filepath.as_str());
+        let resolved_str = resolved.to_string_lossy().to_string();
+        let target = HSTRING::from(resolved_str.as_str());
+        let parent_str = resolved
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let parent_dir = HSTRING::from(parent_str.as_str());
+        let dir_param = if parent_str.is_empty() {
+            windows_core::PCWSTR::null()
+        } else {
+            windows_core::PCWSTR::from_raw(parent_dir.as_ptr())
+        };
         let res = unsafe {
             ShellExecuteW(
                 Some(HWND::default()),
                 w!("open"),
                 &target,
                 None,
-                None,
+                dir_param,
                 SW_SHOWNORMAL,
             )
         };
         if (res.0 as isize) <= 32 {
-            return Err(format!("Failed launching file (ShellExecuteW code {:?})", res.0));
+            return Err(format!("Could not open file (Windows code {})", res.0 as isize));
         }
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn show_in_explorer(filepath: String) -> Result<(), String> {
+pub fn show_in_explorer(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    filepath: String,
+) -> Result<(), String> {
+    let resolved = resolve_existing_download_path(&state, id.as_deref(), &filepath)?;
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
+        let resolved_str = resolved.to_string_lossy().to_string();
         std::process::Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{filepath}\""))
+            .raw_arg(format!("/select,\"{resolved_str}\""))
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -1333,13 +1421,89 @@ pub fn get_top_sites(
 }
 
 #[tauri::command]
+pub fn read_clipboard_text() -> Result<String, String> {
+    window_win32::read_clipboard_text()
+}
+
+#[tauri::command]
+pub fn write_clipboard_text(text: String) -> Result<(), String> {
+    window_win32::write_clipboard_text(&text)
+}
+
+#[tauri::command]
 pub fn page_edit_action(
     app: AppHandle,
     state: State<'_, AppState>,
     tab_id: String,
     action: String,
+    selection_text: Option<String>,
 ) -> Result<(), String> {
-    webview_manager::page_edit_action_webview(&app, &state, &tab_id, &action)
+    webview_manager::page_edit_action_webview(&app, &state, &tab_id, &action, selection_text)
+}
+
+#[tauri::command]
+pub fn ask_ai_about_page(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    provider: String,
+    page_url: String,
+    page_title: String,
+    selection_text: Option<String>,
+    ui_language: String,
+) -> Result<(), String> {
+    let sel = selection_text.unwrap_or_default().trim().to_string();
+    let is_ar = ui_language == "ar";
+    let prompt = if !sel.is_empty() {
+        if is_ar {
+            format!("اشرح لي هذا النص من الصفحة ({page_url}):\n\n\"{sel}\"")
+        } else {
+            format!("Explain this excerpt from the page ({page_url}):\n\n\"{sel}\"")
+        }
+    } else if is_ar {
+        format!("لخّص لي هذه الصفحة واشرح أهم ما فيها:\n{page_title}\n{page_url}")
+    } else {
+        format!("Summarize this page and explain its key points:\n{page_title}\n{page_url}")
+    };
+
+    // Always copy prompt to system clipboard as instant backup
+    let _ = window_win32::write_clipboard_text(&prompt);
+
+    if provider.eq_ignore_ascii_case("chatgpt") {
+        let encoded = url::form_urlencoded::byte_serialize(prompt.as_bytes()).collect::<String>();
+        let target = format!("https://chatgpt.com/?q={encoded}");
+        webview_manager::open_url_in_new_tab_immediate(&app, &target);
+    } else {
+        if let Some(new_tab_id) =
+            webview_manager::open_url_in_new_tab_with_id(&app, "https://gemini.google.com/app")
+        {
+            if let Ok(mut pending) = state.pending_ai_prompts.lock() {
+                pending.insert(new_tab_id, prompt);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn read_image_data_url(path: String) -> Result<String, String> {
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use base64::Engine;
+    let p = std::path::Path::new(path.trim());
+    let meta = std::fs::metadata(p).map_err(|e| format!("Image not accessible: {e}"))?;
+    if meta.len() > 8 * 1024 * 1024 {
+        return Err("Image is larger than 8 MB.".to_string());
+    }
+    let bytes = std::fs::read(p).map_err(|e| format!("Failed reading image: {e}"))?;
+    let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        return Err("Supported formats: PNG, JPEG, or WebP.".to_string());
+    };
+    Ok(format!("data:{mime};base64,{}", BASE64.encode(&bytes)))
 }
 
 #[tauri::command]

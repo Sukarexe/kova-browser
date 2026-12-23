@@ -59,6 +59,8 @@ pub struct AppState {
     pub viewport_visible: Arc<Mutex<bool>>,
     pub chrome_layout: Arc<Mutex<ChromeLayout>>,
     pub html_fullscreen: Arc<Mutex<bool>>,
+    pub pre_fullscreen_maximized: Arc<Mutex<bool>>,
+    pub pending_ai_prompts: Arc<Mutex<HashMap<String, String>>>,
     pub split_view: Arc<Mutex<Option<(String, String, f64)>>>,
     pub privacy_blur: Arc<Mutex<bool>>,
     pub performance_mode: Arc<Mutex<String>>,
@@ -79,6 +81,14 @@ impl AppState {
     pub fn new(app_data_dir: PathBuf) -> Result<Self, String> {
         let db_path = app_data_dir.join("kova.db");
         let db = Database::open(&db_path)?;
+        // Any downloads left in_progress from a previous process exit no longer have live COM ops
+        let _ = db.mark_stale_downloads_interrupted();
+        // Migrate legacy non-search engines (youtube / github) to Kova Search
+        if let Ok(Some(cur_engine)) = db.get_setting("searchEngine") {
+            if matches!(cur_engine.as_str(), "youtube" | "github") {
+                let _ = db.set_setting("searchEngine", "google");
+            }
+        }
 
         let shield_enabled = db
             .get_setting("shieldEnabled")?
@@ -284,6 +294,8 @@ impl AppState {
                 split_view_open: false,
             })),
             html_fullscreen: Arc::new(Mutex::new(false)),
+            pre_fullscreen_maximized: Arc::new(Mutex::new(false)),
+            pending_ai_prompts: Arc::new(Mutex::new(HashMap::new())),
             split_view: Arc::new(Mutex::new(None)),
             privacy_blur: Arc::new(Mutex::new(false)),
             performance_mode: Arc::new(Mutex::new(performance_mode)),

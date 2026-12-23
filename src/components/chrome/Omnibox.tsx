@@ -12,6 +12,7 @@ import {
   Star,
 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
+import { useT } from "../../i18n/translations";
 import { parseKovaSearchQuery } from "../../utils/searchUrl";
 import type { OmniboxSuggestion } from "../../types/kova";
 
@@ -34,7 +35,9 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
   const omniboxFocusTrigger = useKovaStore((s) => s.omniboxFocusTrigger);
   const navigateActive = useKovaStore((s) => s.navigateActive);
   const toggleCurrentBookmark = useKovaStore((s) => s.toggleCurrentBookmark);
+  const zoomTab = useKovaStore((s) => s.zoomTab);
   const setOmniboxDropdownOpen = useKovaStore((s) => s.setOmniboxDropdownOpen);
+  const t = useT();
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? null,
@@ -295,7 +298,7 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
                 submitCurrent();
               }
             }}
-            placeholder="Search with Kova or enter a URL…"
+            placeholder={t.toolbar.omniboxPlaceholder}
             className="w-full min-w-0 bg-transparent text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none font-mono"
             spellCheck={false}
           />
@@ -307,15 +310,18 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
             {parsedSearch.query}
           </span>
         ) : urlParts ? (
-          <span className="w-full truncate text-[12.5px] cursor-text">
+          <span dir="ltr" className="w-full truncate text-[12.5px] cursor-text">
             <span className="text-[var(--text-primary)] font-medium">{urlParts.host}</span>
             {urlParts.path && (
               <span className="text-[#787f8d] font-mono text-[11.5px]">{urlParts.path}</span>
             )}
           </span>
         ) : (
-          <span className="w-full truncate text-[12.5px] text-[var(--text-muted)] cursor-text">
-            Search with Kova or enter a URL…
+          <span
+            dir="auto"
+            className="w-full truncate text-[12.5px] text-[var(--text-muted)] cursor-text"
+          >
+            {t.toolbar.omniboxPlaceholder}
           </span>
         )}
 
@@ -359,6 +365,19 @@ export const Omnibox: React.FC<{ compact?: boolean }> = ({ compact = false }) =>
           activeTab?.url &&
           activeTab.url !== "kova://start" && (
             <div className="flex items-center gap-0.5 shrink-0">
+              {Math.abs((activeTab.zoomLevel ?? 1) - 1) > 0.02 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    zoomTab(activeTab.id, 1.0);
+                  }}
+                  title={t.toolbar.zoomResetTip}
+                  className="h-5 px-1.5 mr-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[10.5px] font-mono font-semibold text-[var(--accent)] kova-num cursor-pointer"
+                >
+                  {Math.round((activeTab.zoomLevel ?? 1) * 100)}%
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCopyRawUrl}
