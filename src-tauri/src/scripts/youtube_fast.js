@@ -19,7 +19,111 @@
   const getPrefs = () => Object.assign({}, defaultPrefs, window.__KOVA_YT_PREFS || {});
 
   // ---------------------------------------------------------------------------
-  // Module A: Hardware-Friendly Codec Priority Shim (deprioritize AV1 if VP9/H.264 supported)
+  // Module 0: Stealth Pre-Player Ad & Anti-Enforcement Stripping (document_start)
+  // ---------------------------------------------------------------------------
+  const STRIP_KEYS = [
+    "adPlacements",
+    "playerAds",
+    "adSlots",
+    "adBreakHeartbeatParams",
+    "enforcementMessageViewModel",
+    "bkaEnforcementMessageViewModel",
+    "adBlockEnforcement",
+  ];
+
+  const stripAdPayload = (obj) => {
+    if (!obj || typeof obj !== "object") return obj;
+    for (let i = 0; i < STRIP_KEYS.length; i++) {
+      const k = STRIP_KEYS[i];
+      if (k in obj) {
+        if (k === "adPlacements" || k === "playerAds" || k === "adSlots") {
+          obj[k] = [];
+        } else {
+          delete obj[k];
+        }
+      }
+    }
+    if (obj.auxiliaryUi && obj.auxiliaryUi.messageRenderers) {
+      const mr = obj.auxiliaryUi.messageRenderers;
+      if ("bkaEnforcementMessageViewModel" in mr) delete mr.bkaEnforcementMessageViewModel;
+      if ("enforcementMessageViewModel" in mr) delete mr.enforcementMessageViewModel;
+    }
+    if (obj.playerResponse && typeof obj.playerResponse === "object") {
+      stripAdPayload(obj.playerResponse);
+    }
+    return obj;
+  };
+
+  // Property trap for initial player response
+  try {
+    let _initialPlayer = window.ytInitialPlayerResponse
+      ? stripAdPayload(window.ytInitialPlayerResponse)
+      : undefined;
+    Object.defineProperty(window, "ytInitialPlayerResponse", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return _initialPlayer;
+      },
+      set(val) {
+        const p = getPrefs();
+        _initialPlayer = p.enabled && p.autoSkipAds ? stripAdPayload(val) : val;
+      },
+    });
+  } catch (_) {}
+
+  // Fast-path JSON.parse wrapper (only inspects strings containing target keys)
+  const origJsonParse = JSON.parse;
+  JSON.parse = function (text, reviver) {
+    const parsed = origJsonParse.call(this, text, reviver);
+    const p = getPrefs();
+    if (
+      p.enabled &&
+      p.autoSkipAds &&
+      typeof text === "string" &&
+      (text.indexOf('"adPlacements"') !== -1 ||
+        text.indexOf('"playerAds"') !== -1 ||
+        text.indexOf('"adSlots"') !== -1 ||
+        text.indexOf('"enforcementMessageViewModel"') !== -1 ||
+        text.indexOf('"adBlockEnforcement"') !== -1)
+    ) {
+      try {
+        stripAdPayload(parsed);
+      } catch (_) {}
+    }
+    return parsed;
+  };
+
+  // Scoped fetch wrapper strictly for /youtubei/v1/player
+  if (typeof window.fetch === "function") {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async function (input, init) {
+      const res = await origFetch(input, init);
+      const p = getPrefs();
+      if (!p.enabled || !p.autoSkipAds) return res;
+      const reqUrl = typeof input === "string" ? input : (input && input.url) || "";
+      if (reqUrl.indexOf("/youtubei/v1/player") === -1) return res;
+      if (reqUrl.indexOf("/youtubei/v1/player/ad_break") !== -1) return res;
+      try {
+        const cloned = res.clone();
+        const data = await cloned.json();
+        stripAdPayload(data);
+        const headers = new Headers(res.headers);
+        headers.delete("content-length");
+        headers.set("content-type", "application/json; charset=UTF-8");
+        return new Response(JSON.stringify(data), {
+          status: res.status,
+          statusText: res.statusText,
+          headers,
+        });
+      } catch (_) {
+        return res;
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Module A: Hardware-Friendly Codec Priority Shim (VP9 / H.264)
   // ---------------------------------------------------------------------------
   const origIsTypeSupported =
     window.MediaSource && typeof window.MediaSource.isTypeSupported === "function"
@@ -40,7 +144,13 @@
   if (origIsTypeSupported && window.MediaSource) {
     window.MediaSource.isTypeSupported = function (mimeType) {
       const p = getPrefs();
-      if (p.enabled && p.preferFastCodec && hasFastCodec && typeof mimeType === "string" && /av01/i.test(mimeType)) {
+      if (
+        p.enabled &&
+        p.preferFastCodec &&
+        hasFastCodec &&
+        typeof mimeType === "string" &&
+        /av01/i.test(mimeType)
+      ) {
         return false;
       }
       return origIsTypeSupported(mimeType);
@@ -50,40 +160,43 @@
   if (origCanPlayType) {
     HTMLMediaElement.prototype.canPlayType = function (mimeType) {
       const p = getPrefs();
-      if (p.enabled && p.preferFastCodec && hasFastCodec && typeof mimeType === "string" && /av01/i.test(mimeType)) {
+      if (
+        p.enabled &&
+        p.preferFastCodec &&
+        hasFastCodec &&
+        typeof mimeType === "string" &&
+        /av01/i.test(mimeType)
+      ) {
         return "";
       }
       return origCanPlayType.call(this, mimeType);
     };
   }
 
-  // Compact diagnostic if a video element emits a playback error
-  let loggedCodecErr = false;
-  document.addEventListener(
-    "error",
-    (ev) => {
-      if (loggedCodecErr) return;
-      const target = ev.target;
-      if (target && target.tagName === "VIDEO") {
-        loggedCodecErr = true;
-        console.warn("[Kova][yt-fast] Video element error detected; toggle 'Prefer VP9/H.264 Codec' in Settings if needed.");
-      }
-    },
-    true
-  );
-
   // ---------------------------------------------------------------------------
-  // Module B: Pre-Click Bloat Suppression CSS
+  // Module B: Pre-Click Bloat Suppression & Anti-Enforcement CSS
   // ---------------------------------------------------------------------------
   const applyFastCss = () => {
     const p = getPrefs();
     let styleEl = document.getElementById("kova-yt-fast-css");
-    if (!p.enabled || (!p.disableHoverPreviews && !p.disableAmbientMode)) {
+    if (!p.enabled) {
       if (styleEl) styleEl.remove();
       return;
     }
 
     const parts = [];
+    if (p.autoSkipAds) {
+      parts.push(`
+        ytd-enforcement-message-view-model,
+        tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),
+        tp-yt-iron-overlay-backdrop {
+          display: none !important;
+          visibility: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        }
+      `);
+    }
     if (p.disableHoverPreviews) {
       parts.push(`
         ytd-video-preview,
@@ -125,13 +238,43 @@
     }
   };
 
+  // Dismiss any enforcement modal cleanly & resume video playback
+  let enforcementTimer = null;
+  const defuseEnforcement = () => {
+    const p = getPrefs();
+    if (!p.enabled || !p.autoSkipAds) return;
+    const msg = document.querySelector("ytd-enforcement-message-view-model");
+    if (msg) {
+      const dialog = msg.closest("tp-yt-paper-dialog");
+      if (dialog) dialog.remove();
+      else msg.remove();
+      document.querySelectorAll("tp-yt-iron-overlay-backdrop").forEach((el) => el.remove());
+      if (document.body) document.body.style.overflow = "";
+      const video = document.querySelector("#movie_player video, .html5-video-player video");
+      if (video && video.paused && video.readyState >= 2) {
+        video.play().catch(() => {});
+      }
+    }
+  };
+
+  const startEnforcementWatch = () => {
+    if (enforcementTimer !== null) {
+      clearInterval(enforcementTimer);
+      enforcementTimer = null;
+    }
+    if (!location.pathname.startsWith("/watch")) return;
+    defuseEnforcement();
+    enforcementTimer = setInterval(defuseEnforcement, 1500);
+  };
+
   // ---------------------------------------------------------------------------
-  // Module C: Safe Residual In-Stream Ad Handler (no body subtree MutationObserver)
+  // Module C: Passive Mute + Single-Skip Button Fallback (NO currentTime seeking)
   // ---------------------------------------------------------------------------
   let inAd = false;
   let savedMuted = false;
   let savedRate = 1;
   let skipTimer = null;
+  let skipClickedForCurrentAd = false;
   let playerObserver = null;
   let observedPlayer = null;
 
@@ -144,6 +287,7 @@
 
   const restoreVideoState = () => {
     clearSkipTimer();
+    skipClickedForCurrentAd = false;
     if (!inAd) return;
     inAd = false;
     const video = document.querySelector("#movie_player video, .html5-video-player video");
@@ -155,13 +299,15 @@
     }
   };
 
-  const tryClickSkip = (player) => {
+  const tryClickSkipOnce = (player) => {
+    if (skipClickedForCurrentAd) return;
     const btn = player.querySelector(
       ".ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-ad-overlay-close-button"
     );
-    if (btn && typeof btn.click === "function") {
+    if (btn && typeof btn.click === "function" && btn.offsetParent !== null) {
       try {
         btn.click();
+        skipClickedForCurrentAd = true;
       } catch (_) {}
     }
   };
@@ -179,6 +325,7 @@
     if (isAdNow) {
       if (!inAd) {
         inAd = true;
+        skipClickedForCurrentAd = false;
         if (video) {
           savedMuted = Boolean(video.muted);
           const curRate = Number(video.playbackRate);
@@ -188,17 +335,14 @@
       if (video) {
         try {
           video.muted = true;
-          if (Number.isFinite(video.duration) && video.duration > 0 && video.duration < 180) {
-            if (video.currentTime < video.duration - 0.25) {
-              video.currentTime = Math.max(0, video.duration - 0.1);
-            }
-          }
         } catch (_) {}
       }
-      tryClickSkip(player);
+      tryClickSkipOnce(player);
       if (skipTimer === null) {
         skipTimer = setInterval(() => {
-          const activePlayer = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
+          const activePlayer =
+            document.getElementById("movie_player") ||
+            document.querySelector(".html5-video-player");
           if (
             !activePlayer ||
             (!activePlayer.classList.contains("ad-showing") &&
@@ -207,8 +351,8 @@
             restoreVideoState();
             return;
           }
-          tryClickSkip(activePlayer);
-        }, 250);
+          tryClickSkipOnce(activePlayer);
+        }, 400);
       }
     } else if (inAd) {
       restoreVideoState();
@@ -255,7 +399,7 @@
     });
   };
 
-  const prefetchCache = new Map(); // url -> <link>
+  const prefetchCache = new Map();
   let hoverTimer = null;
 
   const scheduleHoverPrefetch = (anchor) => {
@@ -328,6 +472,7 @@
   window.__kovaApplyYtPrefs = (nextPrefs) => {
     window.__KOVA_YT_PREFS = Object.assign({}, defaultPrefs, nextPrefs || {});
     applyFastCss();
+    defuseEnforcement();
     const player =
       document.getElementById("movie_player") || document.querySelector(".html5-video-player");
     if (player) evaluatePlayerAdState(player);
@@ -337,6 +482,7 @@
     injectEarlyConnections();
     applyFastCss();
     bindPlayerObserver();
+    startEnforcementWatch();
   };
 
   if (document.readyState === "loading") {
@@ -346,12 +492,20 @@
   }
 
   document.addEventListener("yt-navigate-start", restoreVideoState);
-  document.addEventListener("pagehide", restoreVideoState);
+  document.addEventListener("pagehide", () => {
+    restoreVideoState();
+    if (enforcementTimer !== null) {
+      clearInterval(enforcementTimer);
+      enforcementTimer = null;
+    }
+  });
   document.addEventListener("yt-navigate-finish", () => {
     applyFastCss();
     setTimeout(bindPlayerObserver, 180);
+    startEnforcementWatch();
   });
   document.addEventListener("yt-page-data-updated", () => {
     setTimeout(bindPlayerObserver, 180);
+    defuseEnforcement();
   });
 })();

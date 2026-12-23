@@ -30,7 +30,7 @@ fn fnv1a_hex(input: &str) -> String {
     format!("{hash:016x}")
 }
 
-fn origin_from_url(raw: &str) -> Option<(String, String)> {
+fn origin_and_candidates(raw: &str) -> Option<(String, Vec<String>)> {
     let parsed = Url::parse(raw.trim()).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
@@ -40,19 +40,33 @@ fn origin_from_url(raw: &str) -> Option<(String, String)> {
         Some(p) => format!("{}://{host}:{p}", parsed.scheme()),
         None => format!("{}://{host}", parsed.scheme()),
     };
-    let fetch_url = format!("{origin}/favicon.ico");
-    Some((origin, fetch_url))
+    let clean_host = host.trim_start_matches("www.");
+    let candidates = vec![
+        format!("https://www.google.com/s2/favicons?domain={clean_host}&sz=128"),
+        format!("{origin}/apple-touch-icon.png"),
+        format!("{origin}/favicon.ico"),
+    ];
+    Some((origin, candidates))
 }
 
 fn detect_safe_image_mime(bytes: &[u8], header_ct: Option<&str>) -> Option<&'static str> {
     if bytes.is_empty() {
         return None;
     }
-    // Check magic bytes first for safety
-    if bytes.len() >= 8 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+    // Check magic bytes first for safety + reject tiny blurry icons
+    if bytes.len() >= 24 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        if w < 32 || h < 32 {
+            return None;
+        }
         return Some("image/png");
     }
     if bytes.len() >= 4 && bytes[..4] == [0x00, 0x00, 0x01, 0x00] {
+        // Reject tiny 16x16 ICO blobs so UI uses crisp letter fallback instead of stretched blur
+        if bytes.len() < 600 {
+            return None;
+        }
         return Some("image/x-icon");
     }
     if bytes.len() >= 3 && bytes[..3] == [0xFF, 0xD8, 0xFF] {
@@ -70,12 +84,6 @@ fn detect_safe_image_mime(bytes: &[u8], header_ct: Option<&str>) -> Option<&'sta
             return Some("image/svg+xml");
         }
     }
-    if ct.contains("image/x-icon") || ct.contains("image/vnd.microsoft.icon") {
-        return Some("image/x-icon");
-    }
-    if ct.contains("image/png") {
-        return Some("image/png");
-    }
     if ct.contains("image/webp") {
         return Some("image/webp");
     }
@@ -90,7 +98,7 @@ pub async fn get_or_fetch_favicon_data_uri(
     db: &Arc<Mutex<Database>>,
     raw_url: &str,
 ) -> Result<Option<String>, String> {
-    let Some((origin, default_ico_url)) = origin_from_url(raw_url) else {
+    let Some((origin, candidates)) = origin_and_candidates(raw_url) else {
         return Ok(None);
     };
     let now = Utc::now().timestamp();
@@ -116,44 +124,48 @@ pub async fn get_or_fetch_favicon_data_uri(
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = match client.get(&default_ico_url).send().await {
-        Ok(r) if r.status().is_success() => r,
-        _ => return Ok(None),
-    };
-    if resp.content_length().unwrap_or(0) > MAX_FAVICON_BYTES as u64 {
-        return Ok(None);
-    }
-    let header_ct = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
-    let Ok(bytes) = resp.bytes().await else {
-        return Ok(None);
-    };
-    if bytes.is_empty() || bytes.len() > MAX_FAVICON_BYTES {
-        return Ok(None);
-    }
-    let Some(mime) = detect_safe_image_mime(&bytes, header_ct.as_deref()) else {
-        return Ok(None);
-    };
+    for candidate in candidates {
+        let resp = match client.get(&candidate).send().await {
+            Ok(r) if r.status().is_success() => r,
+            _ => continue,
+        };
+        if resp.content_length().unwrap_or(0) > MAX_FAVICON_BYTES as u64 {
+            continue;
+        }
+        let header_ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let Ok(bytes) = resp.bytes().await else {
+            continue;
+        };
+        if bytes.is_empty() || bytes.len() > MAX_FAVICON_BYTES {
+            continue;
+        }
+        let Some(mime) = detect_safe_image_mime(&bytes, header_ct.as_deref()) else {
+            continue;
+        };
 
-    let cache_dir = resolve_favicon_cache_dir(app_data_dir);
-    let file_path = cache_dir.join(format!("{}.bin", fnv1a_hex(&origin)));
-    if let Err(err) = fs::write(&file_path, &bytes) {
-        eprintln!("[Kova][favicon] Failed writing cache file: {err}");
-        return Ok(None);
+        let cache_dir = resolve_favicon_cache_dir(app_data_dir);
+        let file_path = cache_dir.join(format!("{}.bin", fnv1a_hex(&origin)));
+        if let Err(err) = fs::write(&file_path, &bytes) {
+            eprintln!("[Kova][favicon] Failed writing cache file: {err}");
+            return Ok(None);
+        }
+
+        if let Ok(d) = db.lock() {
+            let _ = d.upsert_favicon_cache_entry(
+                &origin,
+                &file_path.to_string_lossy(),
+                mime,
+                now,
+            );
+        }
+        return Ok(Some(format!("data:{mime};base64,{}", BASE64.encode(&bytes))));
     }
 
-    if let Ok(d) = db.lock() {
-        let _ = d.upsert_favicon_cache_entry(
-            &origin,
-            &file_path.to_string_lossy(),
-            mime,
-            now,
-        );
-    }
-    Ok(Some(format!("data:{mime};base64,{}", BASE64.encode(&bytes))))
+    Ok(None)
 }
 
 pub fn clear_all_cached_favicons(

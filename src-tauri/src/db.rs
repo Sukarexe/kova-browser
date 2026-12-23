@@ -25,7 +25,7 @@ pub enum DbWriteOp {
 }
 
 use crate::models::{
-    BookmarkItem, CredentialItem, DownloadItem, ExtensionItem, HistoryItem, QuickNote,
+    BookmarkItem, DownloadItem, ExtensionItem, HistoryItem, QuickNote,
     SearchEngineItem, TabGroup, TabRecord, UserscriptItem, Workspace,
 };
 
@@ -337,6 +337,10 @@ impl Database {
             ("tabSleepMinutes", "5"),
             ("kovaSearchSkinEnabled", "true"),
             ("kovaFinish", "sky"),
+            ("onboardingCompleted", "0"),
+            ("uiLanguage", "en"),
+            ("bookmarksBarVisible", "false"),
+            ("shieldFiltersUpdatedAt", "0"),
         ];
         for (k, v) in defaults_settings {
             self.conn
@@ -861,6 +865,99 @@ impl Database {
         Ok(())
     }
 
+    pub fn get_top_sites(&self, limit: i64) -> Result<Vec<HistoryItem>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, url, title, favicon, visit_count, last_visited
+                 FROM history
+                 WHERE url LIKE 'http://%' OR url LIKE 'https://%'
+                 ORDER BY visit_count DESC, last_visited DESC
+                 LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit], |row| {
+                Ok(HistoryItem {
+                    id: row.get(0)?,
+                    url: row.get(1)?,
+                    title: row.get(2)?,
+                    favicon: row.get(3)?,
+                    visit_count: row.get(4)?,
+                    last_visited: row.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(Result::ok).collect())
+    }
+
+    pub fn insert_imported_bookmark(&self, title: &str, url: &str) -> Result<bool, String> {
+        let exists: bool = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM bookmarks WHERE url = ?1",
+                params![url],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|c| c > 0)
+            .unwrap_or(false);
+        if exists {
+            return Ok(false);
+        }
+        let pos: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM bookmarks",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let now = Utc::now().timestamp();
+        self.conn
+            .execute(
+                "INSERT INTO bookmarks (id, parent_id, workspace_id, title, url, favicon, is_folder, position, created_at)
+                 VALUES (?1, 'favorites', NULL, ?2, ?3, NULL, 0, ?4, ?5)",
+                params![Uuid::new_v4().to_string(), title.trim(), url.trim(), pos, now],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
+    pub fn insert_imported_history(
+        &self,
+        url: &str,
+        title: &str,
+        visit_count: i64,
+        last_visited: i64,
+    ) -> Result<bool, String> {
+        let existing: Option<(String, i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT id, visit_count, last_visited FROM history WHERE url = ?1 LIMIT 1",
+                params![url],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some((id, prev_count, prev_ts)) = existing {
+            self.conn
+                .execute(
+                    "UPDATE history SET visit_count = ?1, last_visited = ?2, title = ?3 WHERE id = ?4",
+                    params![prev_count.max(visit_count), prev_ts.max(last_visited), title.trim(), id],
+                )
+                .map_err(|e| e.to_string())?;
+            return Ok(false);
+        }
+        self.conn
+            .execute(
+                "INSERT INTO history (id, profile_id, url, title, favicon, visit_count, last_visited)
+                 VALUES (?1, 'default', ?2, ?3, NULL, ?4, ?5)",
+                params![Uuid::new_v4().to_string(), url.trim(), title.trim(), visit_count.max(1), last_visited],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
     // -------------------------------------------------------------------------
     // Downloads, Userscripts & Extensions
     // -------------------------------------------------------------------------
@@ -1178,53 +1275,6 @@ impl Database {
         let clean = rule.trim().to_ascii_lowercase();
         self.conn
             .execute("DELETE FROM shield_custom_rules WHERE rule = ?1", params![clean])
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn upsert_credential(
-        &self,
-        name: &str,
-        url: &str,
-        username: &str,
-        password_enc: &str,
-        note: Option<&str>,
-    ) -> Result<(), String> {
-        let id = Uuid::new_v4().to_string();
-        let now = Utc::now().timestamp();
-        self.conn
-            .execute(
-                "INSERT INTO credentials (id, name, url, username, password_enc, note, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, name, url, username, password_enc, note, now],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn get_credentials(&self) -> Result<Vec<CredentialItem>, String> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, name, url, username, note, created_at FROM credentials ORDER BY created_at DESC")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(CredentialItem {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    url: row.get(2)?,
-                    username: row.get(3)?,
-                    note: row.get(4)?,
-                    created_at: row.get(5)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(rows.filter_map(Result::ok).collect())
-    }
-
-    pub fn delete_credential(&self, id: &str) -> Result<(), String> {
-        self.conn
-            .execute("DELETE FROM credentials WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
     }

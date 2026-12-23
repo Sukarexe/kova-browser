@@ -20,13 +20,13 @@ use uuid::Uuid;
 
 use crate::db::DbWriteOp;
 use crate::extensions;
-use crate::kova_shield::KovaShield;
+use crate::kova_shield::{resolve_shield_cache_dir, BlockAction, KovaShield};
 #[cfg(target_os = "windows")]
 use crate::state::LiveDownloadOp;
 use crate::models::{
-    DownloadItem, FindInPageResult, ScreenshotResult, SearchSkinPrefs, SelectionActionPayload,
-    ShieldStatsTick, TabHistoryEntry, TabRecord, TabSleepPayload, TabUpdatedPayload,
-    ViewportBounds,
+    DownloadItem, FindInPageResult, PageContextMenuPayload, ScreenshotResult, SearchSkinPrefs,
+    ShieldStatsTick, SplitViewState, TabHistoryEntry, TabRecord, TabSleepPayload,
+    TabUpdatedPayload, ViewportBounds,
 };
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -122,66 +122,6 @@ const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', injectStyle, { once: true });
   }
-
-  // Floating minimal text selection pill (Explain / Summarize / Translate)
-  const ensureSelectionPill = () => {
-    let pillHost = document.getElementById('kova-selection-pill-host');
-    if (pillHost) return pillHost;
-    pillHost = document.createElement('div');
-    pillHost.id = 'kova-selection-pill-host';
-    pillHost.style.cssText = 'position:fixed;z-index:2147483647;display:none;pointer-events:auto;';
-    const shadow = pillHost.attachShadow({ mode: 'closed' });
-    const bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;align-items:center;gap:4px;padding:4px 6px;border-radius:999px;background:#16181f;color:#f3f4f6;font-family:"Plus Jakarta Sans",-apple-system,"Segoe UI",sans-serif;font-size:11.5px;box-shadow:0 10px 28px rgba(0,0,0,0.42);border:1px solid rgba(255,255,255,0.12);';
-    for (const [act, label] of [['explain', 'Explain'], ['summarize', 'Summarize'], ['translate', 'Translate']]) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = label;
-      btn.style.cssText = 'background:transparent;border:none;color:#f3f4f6;padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:500;';
-      btn.addEventListener('mouseenter', () => { btn.style.background = '#38bdf8'; btn.style.color = '#08131a'; });
-      btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; btn.style.color = '#f3f4f6'; });
-      btn.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const text = (window.getSelection()?.toString() || '').trim().slice(0, 2500);
-        if (text && window.chrome?.webview?.postMessage) {
-          window.chrome.webview.postMessage(JSON.stringify({
-            type: 'kova-selection-action',
-            action: act,
-            text,
-          }));
-        }
-        pillHost.style.display = 'none';
-      });
-      bar.appendChild(btn);
-    }
-    shadow.appendChild(bar);
-    (document.body || document.documentElement).appendChild(pillHost);
-    return pillHost;
-  };
-
-  document.addEventListener('mouseup', () => {
-    setTimeout(() => {
-      const sel = window.getSelection();
-      const text = sel ? sel.toString().trim() : '';
-      const pillHost = document.getElementById('kova-selection-pill-host');
-      if (!text || text.length < 3 || !sel || sel.rangeCount === 0) {
-        if (pillHost) pillHost.style.display = 'none';
-        return;
-      }
-      const rect = sel.getRangeAt(0).getBoundingClientRect();
-      if (!rect || (rect.width === 0 && rect.height === 0)) return;
-      const pill = ensureSelectionPill();
-      pill.style.left = Math.max(8, Math.min(window.innerWidth - 230, rect.left + rect.width / 2 - 105)) + 'px';
-      pill.style.top = Math.max(8, rect.top - 40) + 'px';
-      pill.style.display = 'block';
-    }, 30);
-  });
-
-  document.addEventListener('mousedown', () => {
-    const pillHost = document.getElementById('kova-selection-pill-host');
-    if (pillHost) pillHost.style.display = 'none';
-  });
 })();"#;
 
 const KOVA_YT_FAST_JS: &str = include_str!("scripts/youtube_fast.js");
@@ -764,9 +704,6 @@ fn match_browser_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option
     if vk == 0x7B || (ctrl && shift && vk == 0x49) {
         return Some("open-devtools"); // F12 / Ctrl+Shift+I
     }
-    if alt && !ctrl && vk == 0x20 {
-        return Some("toggle-jarvis"); // Alt+Space
-    }
     if alt && !ctrl && vk == 0x44 {
         return Some("focus-omnibox"); // Alt+D
     }
@@ -802,9 +739,8 @@ fn match_browser_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option
         (true, 0x4E) => Some("new-private-tab"),   // Ctrl+Shift+N
         (true, 0x4C) => Some("toggle-sidebar"),    // Ctrl+Shift+L
         (true, 0x52) => Some("toggle-reader"),     // Ctrl+Shift+R
-        (true, 0x41) => Some("toggle-ai-panel"),   // Ctrl+Shift+A
         (true, 0x53) => Some("toggle-split-view"), // Ctrl+Shift+S
-        (true, 0x42) => Some("toggle-privacy-blur"), // Ctrl+Shift+B
+        (true, 0x42) => Some("toggle-bookmarks-bar"), // Ctrl+Shift+B
         (false, 0x4B) => Some("open-command-palette"), // Ctrl+K
         (false, 0x54) => Some("new-tab"),          // Ctrl+T
         (false, 0x57) => Some("close-tab"),        // Ctrl+W
@@ -813,6 +749,9 @@ fn match_browser_shortcut(vk: u32, ctrl: bool, shift: bool, alt: bool) -> Option
         (false, 0x46) => Some("toggle-find"),      // Ctrl+F
         (false, 0x44) => Some("bookmark-page"),    // Ctrl+D
         (false, 0x4A) => Some("toggle-downloads"), // Ctrl+J
+        (false, 0x53) => Some("save-page"),        // Ctrl+S
+        (false, 0x50) => Some("print-page"),       // Ctrl+P
+        (false, 0x55) => Some("view-source"),      // Ctrl+U
         (false, 0xBC) => Some("open-settings"),    // Ctrl+,
         (_, 0xBB) | (_, 0x6B) => Some("zoom-in"),
         (_, 0xBD) | (_, 0x6D) => Some("zoom-out"),
@@ -875,32 +814,39 @@ fn attach_native_webview2_hooks(
     is_prewarmed: bool,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
-        COREWEBVIEW2_COLOR,
-        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
-        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_KEY_EVENT_KIND,
-        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
-        COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        ICoreWebView2Controller2, ICoreWebView2_11, ICoreWebView2_2, ICoreWebView2_4,
+        ICoreWebView2_8, COREWEBVIEW2_COLOR, COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND,
+        COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_AUDIO, COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE,
+        COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_SELECTED_TEXT,
+        COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_VIDEO, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+        COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PROCESS_FAILED_KIND,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER,
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST,
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
-        ContainsFullScreenElementChangedEventHandler, DOMContentLoadedEventHandler,
-        DocumentTitleChangedEventHandler, DownloadStartingEventHandler, HistoryChangedEventHandler,
+        ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler,
+        DOMContentLoadedEventHandler, DocumentTitleChangedEventHandler,
+        DownloadStartingEventHandler, HistoryChangedEventHandler,
         IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler,
         NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
         SourceChangedEventHandler, StateChangedEventHandler, WebMessageReceivedEventHandler,
         WebResourceRequestedEventHandler,
     };
+    use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT,
     };
+    use windows::Win32::UI::Shell::SHCreateMemStream;
     use windows_core::{w, Interface, BOOL, HSTRING, PWSTR};
 
     let app_for_com = app.clone();
@@ -966,9 +912,8 @@ fn attach_native_webview2_hooks(
                 );
             }
 
-            // 1. Floating selection pill & origin-validated Kova Search skin toggle receiver
+            // 1. Origin-validated Kova Search skin toggle receiver
             let app_msg = app_for_com.clone();
-            let lbl_msg = wv_label_for_com.clone();
             let mut msg_token: i64 = 0;
             unsafe {
                 let _ = core.add_WebMessageReceived(
@@ -1013,33 +958,6 @@ fn attach_native_webview2_hooks(
                                             }
                                         }
                                     }
-                                }
-                            } else if msg_type == "kova-selection-action" {
-                                let tid = app_msg
-                                    .try_state::<AppState>()
-                                    .and_then(|st| resolve_tab_id_for_wv(&st, &lbl_msg))
-                                    .unwrap_or_default();
-                                let action = val
-                                    .get("action")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("explain")
-                                    .to_string();
-                                let text = val
-                                    .get("text")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .trim()
-                                    .to_string();
-                                if !text.is_empty() {
-                                    let _ = app_msg.emit_to(
-                                        "main",
-                                        "kova-selection-action",
-                                        SelectionActionPayload {
-                                            tab_id: tid,
-                                            action,
-                                            text,
-                                        },
-                                    );
                                 }
                             }
                         }
@@ -1104,12 +1022,60 @@ fn attach_native_webview2_hooks(
                                 return Ok(());
                             };
 
-                            if let Some(matched_domain) = shield.should_block_fast(&uri, page_url) {
+                            if let Some((matched_domain, action)) =
+                                shield.classify_request(&uri, page_url)
+                            {
+                                let mut res_ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+                                let _ = args.ResourceContext(&mut res_ctx);
+
+                                const SURROGATE_JS: &[u8] =
+                                    b"window.adsbygoogle = window.adsbygoogle || { loaded: true, push: function(){} };";
+                                const SURROGATE_JSON: &[u8] = b"{}";
+                                const TRANSPARENT_GIF: &[u8] = &[
+                                    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00,
+                                    0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x21,
+                                    0xF9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00,
+                                    0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44,
+                                    0x01, 0x00, 0x3B,
+                                ];
+
+                                let (body, headers): (&[u8], &str) = if res_ctx
+                                    == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE
+                                    || action == BlockAction::SurrogateGif
+                                {
+                                    (
+                                        TRANSPARENT_GIF,
+                                        "Content-Type: image/gif\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=86400",
+                                    )
+                                } else if res_ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT
+                                    || action == BlockAction::SurrogateJs
+                                {
+                                    (
+                                        SURROGATE_JS,
+                                        "Content-Type: application/javascript; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=3600",
+                                    )
+                                } else if res_ctx
+                                    == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
+                                    || res_ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH
+                                    || action == BlockAction::SurrogateJson
+                                {
+                                    (
+                                        SURROGATE_JSON,
+                                        "Content-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *",
+                                    )
+                                } else {
+                                    (
+                                        b"",
+                                        "Content-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *",
+                                    )
+                                };
+
+                                let stream = SHCreateMemStream(Some(body));
                                 if let Ok(resp) = env_res.CreateWebResourceResponse(
-                                    None,
-                                    204,
-                                    w!("No Content"),
-                                    w!(""),
+                                    stream.as_ref(),
+                                    200,
+                                    w!("OK"),
+                                    &HSTRING::from(headers),
                                 ) {
                                     let _ = args.SetResponse(&resp);
                                 }
@@ -1707,6 +1673,108 @@ fn attach_native_webview2_hooks(
                 );
             }
             stored_tokens.push(nw_token);
+
+            // 8c-ii. Brave-Style Custom Right-Click Context Menu (ICoreWebView2_11)
+            if let Ok(core11) = core.cast::<ICoreWebView2_11>() {
+                let app_cm = app_for_com.clone();
+                let lbl_cm = wv_label_for_com.clone();
+                let mut cm_token: i64 = 0;
+                unsafe {
+                    let _ = core11.add_ContextMenuRequested(
+                        &ContextMenuRequestedEventHandler::create(Box::new(
+                            move |_sender, args| {
+                                let Some(args) = args else {
+                                    return Ok(());
+                                };
+                                let _ = args.SetHandled(true);
+                                let mut pt = POINT::default();
+                                let _ = args.Location(&mut pt);
+                                let Ok(target) = args.ContextMenuTarget() else {
+                                    return Ok(());
+                                };
+                                let mut kind_raw = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND::default();
+                                let _ = target.Kind(&mut kind_raw);
+                                let kind = if kind_raw == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE
+                                {
+                                    "image"
+                                } else if kind_raw == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_VIDEO {
+                                    "video"
+                                } else if kind_raw == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_AUDIO {
+                                    "audio"
+                                } else if kind_raw
+                                    == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_SELECTED_TEXT
+                                {
+                                    "selection"
+                                } else {
+                                    "page"
+                                }
+                                .to_string();
+
+                                let mut is_edit = BOOL(0);
+                                let _ = target.IsEditable(&mut is_edit);
+
+                                let mut link_pw = PWSTR::null();
+                                let link_uri = if target.LinkUri(&mut link_pw).is_ok() {
+                                    let s = take_pwstr(link_pw);
+                                    if s.trim().is_empty() { None } else { Some(s) }
+                                } else {
+                                    None
+                                };
+
+                                let mut src_pw = PWSTR::null();
+                                let source_uri = if target.SourceUri(&mut src_pw).is_ok() {
+                                    let s = take_pwstr(src_pw);
+                                    if s.trim().is_empty() { None } else { Some(s) }
+                                } else {
+                                    None
+                                };
+
+                                let mut sel_pw = PWSTR::null();
+                                let selection_text = if target.SelectionText(&mut sel_pw).is_ok() {
+                                    let s = take_pwstr(sel_pw).trim().to_string();
+                                    if s.is_empty() { None } else { Some(s) }
+                                } else {
+                                    None
+                                };
+
+                                let mut page_pw = PWSTR::null();
+                                let page_uri = if target.PageUri(&mut page_pw).is_ok() {
+                                    take_pwstr(page_pw)
+                                } else {
+                                    String::new()
+                                };
+
+                                if let Some(state) = app_cm.try_state::<AppState>() {
+                                    let scale = app_cm
+                                        .get_window("main")
+                                        .and_then(|w| w.scale_factor().ok())
+                                        .unwrap_or(1.0)
+                                        .max(0.5);
+                                    let bounds =
+                                        state.viewport.lock().map(|g| *g).unwrap_or_default();
+                                    let tid = resolve_tab_id_for_wv(&state, &lbl_cm)
+                                        .unwrap_or_default();
+                                    let payload = PageContextMenuPayload {
+                                        tab_id: tid,
+                                        x: bounds.x + (pt.x as f64 / scale),
+                                        y: bounds.y + (pt.y as f64 / scale),
+                                        kind,
+                                        is_editable: is_edit.as_bool(),
+                                        link_uri,
+                                        source_uri,
+                                        selection_text,
+                                        page_uri,
+                                    };
+                                    let _ = app_cm.emit_to("main", "page-context-menu", payload);
+                                }
+                                Ok(())
+                            },
+                        )),
+                        &mut cm_token,
+                    );
+                }
+                stored_tokens.push(cm_token);
+            }
 
             // 8d. Native ProcessFailed Auto-Recovery (eliminates black screen on GPU/renderer crash)
             let app_pf = app_for_com.clone();
@@ -2872,7 +2940,7 @@ pub fn handle_window_resized(app: &AppHandle, physical_w: u32, physical_h: u32) 
                 } else {
                     0.0
                 };
-                let aw = if l.ai_panel_open { 356.0 } else { 0.0 };
+                let aw = 0.0;
                 (sw, aw)
             })
             .unwrap_or((0.0, 0.0))
@@ -3670,10 +3738,11 @@ pub fn spawn_background_loops(app: AppHandle) {
     });
 
     // 2. Idle Tab Hibernation Loop (every 30s)
+    let app_sleep = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(30)).await;
-            let Some(state) = app.try_state::<AppState>() else {
+            let Some(state) = app_sleep.try_state::<AppState>() else {
                 continue;
             };
             let mins = state.hibernation_minutes.lock().map(|g| *g).unwrap_or(10);
@@ -3716,8 +3785,180 @@ pub fn spawn_background_loops(app: AppHandle) {
                 }
             };
             for id in to_sleep {
-                let _ = sleep_tab(&app, &state, &id);
+                let _ = sleep_tab(&app_sleep, &state, &id);
             }
         }
     });
+
+    // 3. Silent Weekly Filter List Refresh (gracefully ignored offline)
+    let app_flt = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        let should_refresh = app_flt
+            .try_state::<AppState>()
+            .and_then(|s| {
+                s.db.lock().ok().and_then(|d| {
+                    let last = d
+                        .get_setting("shieldFiltersUpdatedAt")
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .unwrap_or(0);
+                    Some(Utc::now().timestamp() - last >= 7 * 86_400)
+                })
+            })
+            .unwrap_or(false);
+        if !should_refresh {
+            return;
+        }
+        let cache_dir = match app_flt.try_state::<AppState>() {
+            Some(s) => resolve_shield_cache_dir(&s.app_data_dir),
+            None => return,
+        };
+        if let Ok(_count) = KovaShield::sync_community_lists(&cache_dir).await {
+            if let Some(state) = app_flt.try_state::<AppState>() {
+                let now_str = Utc::now().timestamp().to_string();
+                state.enqueue_db_write(DbWriteOp::SetSetting {
+                    key: "shieldFiltersUpdatedAt".to_string(),
+                    value: now_str,
+                });
+                let _ = state.rebuild_shield();
+            }
+        }
+    });
+}
+
+pub fn page_edit_action_webview(
+    app: &AppHandle,
+    state: &AppState,
+    tab_id: &str,
+    action: &str,
+) -> Result<(), String> {
+    let wv = get_tab_webview(app, state, tab_id)
+        .ok_or_else(|| format!("WebView for tab '{tab_id}' not found"))?;
+    let js = match action {
+        "cut" => "document.execCommand('cut');",
+        "copy" => "document.execCommand('copy');",
+        "paste" => "document.execCommand('paste');",
+        "selectAll" => "document.execCommand('selectAll');",
+        "print" => "window.print();",
+        _ => return Err(format!("Unsupported page action: {action}")),
+    };
+    wv.eval(js).map_err(|e| e.to_string())
+}
+
+pub fn open_split_view_internal(
+    app: &AppHandle,
+    state: &AppState,
+    tab_a: String,
+    tab_b: String,
+) -> Result<SplitViewState, String> {
+    if tab_a == tab_b {
+        return Err("Pick two different tabs for Split View.".to_string());
+    }
+    let (a_url, a_priv, b_url, b_priv) = {
+        let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
+        let ta = tabs
+            .get(&tab_a)
+            .ok_or_else(|| "Left tab not found".to_string())?;
+        let tb = tabs
+            .get(&tab_b)
+            .ok_or_else(|| "Right tab not found".to_string())?;
+        (ta.url.clone(), ta.is_private, tb.url.clone(), tb.is_private)
+    };
+    if a_url == "kova://start" || b_url == "kova://start" {
+        return Err("Split View requires two loaded website tabs.".to_string());
+    }
+    let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
+    if get_tab_webview(app, state, &tab_a).is_none() {
+        spawn_or_claim_tab_webview(app, state, &tab_a, &a_url, &bounds, a_priv)?;
+    }
+    if get_tab_webview(app, state, &tab_b).is_none() {
+        spawn_or_claim_tab_webview(app, state, &tab_b, &b_url, &bounds, b_priv)?;
+    }
+    let ratio = 0.5;
+    if let Ok(mut tabs) = state.tabs.lock() {
+        for tid in [&tab_a, &tab_b] {
+            if let Some(t) = tabs.get_mut(tid) {
+                if t.is_sleeping {
+                    t.is_sleeping = false;
+                    let _ = app.emit_to(
+                        "main",
+                        "tab-sleep-changed",
+                        TabSleepPayload {
+                            tab_id: tid.clone(),
+                            is_sleeping: false,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    if let Ok(mut sv) = state.split_view.lock() {
+        *sv = Some((tab_a.clone(), tab_b.clone(), ratio));
+    }
+    if let Ok(mut layout) = state.chrome_layout.lock() {
+        layout.split_view_open = true;
+    }
+    if let Ok(mut active) = state.active_tab_id.lock() {
+        *active = Some(tab_a.clone());
+    }
+    let sv_state = SplitViewState {
+        left_tab_id: tab_a,
+        right_tab_id: tab_b,
+        ratio,
+    };
+    let _ = app.emit_to("main", "split-view-changed", Some(sv_state.clone()));
+    apply_safe_viewport_bounds(app, state, &bounds, true);
+    Ok(sv_state)
+}
+
+pub fn set_split_view_ratio_internal(
+    app: &AppHandle,
+    state: &AppState,
+    ratio: f64,
+) -> Result<Option<SplitViewState>, String> {
+    let clamped = ratio.clamp(0.25, 0.75);
+    let updated = {
+        let mut sv = state.split_view.lock().map_err(|e| e.to_string())?;
+        if let Some((ref l, ref r, ref mut cur_ratio)) = *sv {
+            *cur_ratio = clamped;
+            Some(SplitViewState {
+                left_tab_id: l.clone(),
+                right_tab_id: r.clone(),
+                ratio: clamped,
+            })
+        } else {
+            None
+        }
+    };
+    let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
+    let visible = state.viewport_visible.lock().map(|g| *g).unwrap_or(true);
+    apply_safe_viewport_bounds(app, state, &bounds, visible);
+    Ok(updated)
+}
+
+pub fn close_split_view_internal(app: &AppHandle, state: &AppState) {
+    let had_split = state
+        .split_view
+        .lock()
+        .map(|mut sv| sv.take().is_some())
+        .unwrap_or(false);
+    if let Ok(mut layout) = state.chrome_layout.lock() {
+        layout.split_view_open = false;
+    }
+    if had_split {
+        let _ = app.emit_to("main", "split-view-changed", None::<SplitViewState>);
+        let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
+        let visible = state.viewport_visible.lock().map(|g| *g).unwrap_or(true);
+        apply_safe_viewport_bounds(app, state, &bounds, visible);
+    }
+}
+
+pub fn set_privacy_blur_internal(app: &AppHandle, state: &AppState, enabled: bool) {
+    if let Ok(mut guard) = state.privacy_blur.lock() {
+        *guard = enabled;
+    }
+    apply_privacy_blur_to_webviews(app, enabled);
+    let _ = app.emit_to("main", "privacy-blur-changed", enabled);
 }

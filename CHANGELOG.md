@@ -1,5 +1,27 @@
 # Changelog
 
+## v2.1.0 — Stealth YouTube Ad-Blocker, Multi-Browser Importer, Brave Context Menu & Beginner-Friendly UI
+
+### Stealth YouTube & Web Ad-Blocker
+- Replaced hard `403`/aborted errors on YouTube ad-detection bait endpoints with clean **`200 OK`** surrogate responses (`application/javascript`, `application/json`, and 1×1 transparent GIF with CORS headers) inside `add_WebResourceRequested`.
+- Added strict allowlist protection for `/youtubei/v1/player`, `/youtubei/v1/next`, `/s/player/`, `/embed/`, `googlevideo.com/videoplayback`, `jnn-pa.googleapis.com`, `i.ytimg.com`, `yt3.ggpht.com`, `accounts.google.com`, `www.gstatic.com`, and `ssl.gstatic.com`.
+- Upgraded `youtube_fast.js` with pre-player property traps and anti-enforcement modal defusing while removing rapid `video.currentTime` seeking loops.
+- Added updatable community filter list caching (`%LOCALAPPDATA%\Kova\shield\filters.txt`) with silent weekly refresh and an **Update Ad-Block Filters** button in Settings.
+
+### First-Run Welcome Wizard & Safe Multi-Browser Importer
+- Added a skippable 3-step Welcome Wizard (Language -> Import Bookmarks & History -> Accent Finish & Default Browser) shown only on first run and re-openable anytime from **Settings -> Import Data**.
+- Added a read-only Chrome, Edge, Brave, and Firefox importer (`importer.rs`) that safely copies **Bookmarks & History only** (never reading passwords, cookies, or DPAPI keys).
+
+### Crisp Start Page Icons, Bookmarks Bar & Right-Click Menu
+- Upgraded the favicon cache to prefer high-resolution icons (`sz=128` / `apple-touch-icon`), added 25 built-in brand SVGs, removed muted desaturation filters, and blended user bookmarks with top visited sites.
+- Added a toggleable **Bookmarks Bar** (`Ctrl+Shift+B`).
+- Added a native Brave-style right-click context menu (`ICoreWebView2_11::add_ContextMenuRequested`) with obsidian + Sky Blue (`#38BDF8`) styling, QR code generation (100% local), Translate, ChatGPT/Gemini web links, Save As, View Source, and Inspect.
+
+### Beginner-Friendly Bilingual UI & Cleanup
+- Completely removed Jarvis voice/AI panels, overlays, shortcuts, and legacy DPAPI migrator code.
+- Added full English (LTR) and Arabic (RTL) localization across navigation chrome, menus, dialogs, and Settings while keeping plain beginner-friendly labels.
+- Preserved Sky Blue (`#38BDF8`) accent, fast `--disable-quic` search, declarative overlay visibility, Downloads pipeline, and Windows PE/AV hygiene (`strip = "none"`).
+
 ## v2.0.6 — Sky Blue (#38BDF8), Search Speed Fixes & Faster Builds
 
 ### Sky Blue Default Accent & One-Time Migration

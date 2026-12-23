@@ -4,7 +4,7 @@
   const REPO = "Sukarexe/kova-browser";
   const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
   const FALLBACK_RELEASE_URL = `https://github.com/${REPO}/releases/latest`;
-  const DEFAULT_VERSION = "v2.0.5";
+  const DEFAULT_VERSION = "v2.1.0";
 
   const I18N = {
     en: {
@@ -30,9 +30,9 @@
         tabStart: "Start Page",
         tabSearch: "Kova Search",
         tabYoutube: "YouTube",
-        shieldPill: "SHIELD · 993 RULES",
+        shieldPill: "Ad Blocker · On",
         searchPlaceholder: "Search with Kova or enter a URL…",
-        footer: "KOVA SEARCH · ACTIVE · FAST YOUTUBE · ON · VP9/H.264",
+        footer: "Kova Browser · Ready",
         serpSub: "via Google · zero proxy servers",
         serpToggleKova: "Kova",
         serpToggleClassic: "Classic",
@@ -51,34 +51,34 @@
         desc: "No crypto wallets, no news feeds, no telemetry bloat. Just focused browser fundamentals built on Rust and WebView2.",
         items: [
           {
-            title: "Kova Search",
-            desc: "$0 in-place obsidian skin over real Google Search results with logical RTL/LTR parity and an instant Classic toggle.",
-            spec: "LOCAL CSS · ZERO PROXY",
+            title: "Stealth YouTube Ad-Blocker",
+            desc: "Uses benign 200 OK surrogates and pre-player stripping so YouTube plays smoothly without ad-blocker popups.",
+            spec: "SURROGATE 200 OK · AUTO-UPDATE",
           },
           {
-            title: "Fast YouTube Startup",
-            desc: "Suppresses hover previews and Ambient Mode while favoring fast VP9/H.264 codecs and safe residual ad skipping.",
-            spec: "VP9 / H.264 · PRECONNECT",
+            title: "1-Click Import",
+            desc: "Safely import bookmarks and history from Chrome, Edge, Brave, and Firefox — never touches passwords or cookies.",
+            spec: "CHROME · EDGE · BRAVE · FIREFOX",
           },
           {
-            title: "O(1) Kova Shield",
-            desc: "Fast right-to-left domain and telemetry blocker written in pure Rust with strict allowlists for auth and downloads.",
-            spec: "993 RULES · SUB-5μS",
+            title: "Right-Click Context Menu",
+            desc: "Custom obsidian & Sky Blue menu with local QR code sharing, Translate, Save As, View Source, and Inspect.",
+            spec: "LOCAL QR · TRANSLATE · INSPECT",
           },
           {
-            title: "Smart Tab Sleep",
-            desc: "Suspends idle background tabs via native WebView2 TrySuspend while skipping tabs actively playing audio.",
-            spec: "NATIVE TRYSUSPEND",
+            title: "HD Icons & Bookmarks Bar",
+            desc: "High-resolution full-color site icons blended with your top sites plus a toggleable Bookmarks Bar (Ctrl+Shift+B).",
+            spec: "CTRL+SHIFT+B · 128PX CACHE",
           },
           {
-            title: "Machined Obsidian UI",
-            desc: "Tactile dark metal surfaces with hairline borders, tabular readouts, and selectable Sky Blue, Titanium, and Sage finishes.",
-            spec: "3 HARDWARE FINISHES",
+            title: "Arabic & English UI",
+            desc: "Full LTR English and RTL Arabic interface with clear plain-language labels, helpful tooltips, and a 3-step setup guide.",
+            spec: "EN LTR · عربي RTL",
           },
           {
-            title: "Native Performance",
-            desc: "Thin Rust backend with a shared WebView2 environment, persistent disk cache, and zero redundant UI polling.",
-            spec: "RUST · TAURI v2",
+            title: "Fast Native Architecture",
+            desc: "Rust + Tauri v2 + shared WebView2 disk cache, Smart Tab Sleep, and the Sky Blue (#38BDF8) machined obsidian finish.",
+            spec: "RUST · TAURI v2 · SKY BLUE",
           },
         ],
       },
@@ -148,9 +148,9 @@
         tabStart: "الصفحة الرئيسية",
         tabSearch: "بحث Kova",
         tabYoutube: "YouTube",
-        shieldPill: "الحماية · 993 قاعدة",
+        shieldPill: "مانع الإعلانات · مفعّل",
         searchPlaceholder: "ابحث مع Kova أو أدخل رابطاً…",
-        footer: "بحث KOVA · مفعّل · يوتيوب السريع · مفعّل · VP9/H.264",
+        footer: "متصفح Kova · جاهز",
         serpSub: "عبر Google · بدون خوادم وسيطة",
         serpToggleKova: "Kova",
         serpToggleClassic: "كلاسيكي",
@@ -169,34 +169,34 @@
         desc: "بدون محافظ عملات رقمية أو خلاصات أخبار أو تتبع زائد. أساسيات متصفح حقيقية مبنية على Rust و WebView2.",
         items: [
           {
-            title: "بحث Kova",
-            desc: "واجهة أوبسيديان محلية مجانية فوق نتائج Google الحقيقية بدعم كامل للغة العربية (RTL) وزر تبديل فوري للكلاسيكي.",
-            spec: "CSS محلي · بدون وسيط",
+            title: "مانع إعلانات YouTube الخفي",
+            desc: "يستخدم استجابات 200 OK آمنة وتنقية ما قبل المشغّل ليعمل يوتيوب بسلاسة دون نوافذ منع مانع الإعلانات.",
+            spec: "SURROGATE 200 OK · تحديث تلقائي",
           },
           {
-            title: "بدء YouTube السريع",
-            desc: "يُوقف معاينات التحويم والوضع المحيطي ويفضّل ترميز VP9/H.264 السريع مع تخطٍ آمن للإعلانات المتبقية.",
-            spec: "VP9 / H.264 · PRECONNECT",
+            title: "استيراد بنقرة واحدة",
+            desc: "استورد المفضلة والسجل بأمان من Chrome و Edge و Brave و Firefox دون لمس كلمات المرور أو ملفات تعريف الارتباط.",
+            spec: "CHROME · EDGE · BRAVE · FIREFOX",
           },
           {
-            title: "حماية Kova Shield",
-            desc: "مانع إعلانات وتتبع فائق السرعة بلغة Rust مع قوائم استثناء صارمة لحسابات Google والتنزيلات.",
-            spec: "993 قاعدة · أقل من 5μs",
+            title: "قائمة الزر الأيمن المتكاملة",
+            desc: "قائمة أوبسيديان وأزرق سماوي مع إنشاء رمز QR محلي، ترجمة، حفظ باسم، عرض المصدر، وفحص العنصر.",
+            spec: "QR محلي · ترجمة · فحص",
           },
           {
-            title: "إسبات التبويبات الذكي",
-            desc: "يُجمّد التبويبات الخاملة في الخلفية عبر WebView2 TrySuspend لتحرير الرام دون إيقاف التبويبات التي تشغّل صوتاً.",
-            spec: "TRYSUSPEND أصلي",
+            title: "أيقونات واضحة وشريط المفضلة",
+            desc: "أيقونات مواقع عالية الدقة بالألوان الكاملة مع شريط مفضلة قابل للإظهار والإخفاء عبر Ctrl+Shift+B.",
+            spec: "CTRL+SHIFT+B · كاش 128PX",
           },
           {
-            title: "واجهة Machined Obsidian",
-            desc: "أسطح داكنة بحواف دقيقة وأرقام محاذية مع 3 تشطيبات أنيقة: Sky Blue و Titanium و Sage.",
-            spec: "3 تشطيبات للأجهزة",
+            title: "واجهة عربية وإنجليزية سهلة",
+            desc: "واجهة كاملة بالعربية (RTL) والإنجليزية (LTR) بمصطلحات بسيطة وتلميحات مفيدة ودليل إعداد من 3 خطوات.",
+            spec: "EN LTR · عربي RTL",
           },
           {
-            title: "أداء أصلي",
-            desc: "خلفية Rust خفيفة مع بيئة WebView2 مشتركة وكاش قرص دائم وبدون استطلاعات متكررة ترهق المعالج.",
-            spec: "RUST · TAURI v2",
+            title: "أداء أصلي باللون الأزرق السماوي",
+            desc: "مبني على Rust و Tauri v2 مع كاش WebView2 مشترك وإسبات ذكي للتبويبات وتصميم داكن بلمسة #38BDF8.",
+            spec: "RUST · TAURI v2 · SKY BLUE",
           },
         ],
       },

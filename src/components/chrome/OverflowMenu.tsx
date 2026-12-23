@@ -10,40 +10,41 @@ import {
   EyeOff,
   History,
   Import,
-  Layers,
   PlusSquare,
   Settings,
   StickyNote,
   Zap,
 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
+import { useT } from "../../i18n/translations";
 
 export const OverflowMenu: React.FC = () => {
   const open = useKovaStore((s) => s.overflowOpen);
   const setOpen = useKovaStore((s) => s.setOverflowOpen);
   const activeTabId = useKovaStore((s) => s.activeTabId);
   const privacyBlur = useKovaStore((s) => s.privacyBlur);
+  const bookmarksBarVisible = useKovaStore((s) => s.bookmarksBarVisible);
 
   const createTab = useKovaStore((s) => s.createTab);
   const toggleSplitView = useKovaStore((s) => s.toggleSplitView);
   const toggleReaderMode = useKovaStore((s) => s.toggleReaderMode);
   const captureScreenshot = useKovaStore((s) => s.captureScreenshot);
   const togglePrivacyBlur = useKovaStore((s) => s.togglePrivacyBlur);
+  const setBookmarksBarVisible = useKovaStore((s) => s.setBookmarksBarVisible);
   const setDownloadsOpen = useKovaStore((s) => s.setDownloadsOpen);
   const setNotesOpen = useKovaStore((s) => s.setNotesOpen);
   const setBookmarksOpen = useKovaStore((s) => s.setBookmarksOpen);
   const setHistoryOpen = useKovaStore((s) => s.setHistoryOpen);
   const setCommandPaletteOpen = useKovaStore((s) => s.setCommandPaletteOpen);
-  const setMigratorOpen = useKovaStore((s) => s.setMigratorOpen);
   const openSettings = useKovaStore((s) => s.openSettings);
   const openDevTools = useKovaStore((s) => s.openDevTools);
   const purgeRamNow = useKovaStore((s) => s.purgeRamNow);
-  const organizeTabsWithAi = useKovaStore((s) => s.organizeTabsWithAi);
+  const t = useT();
 
   if (!open) return null;
 
   const itemCls =
-    "w-full flex items-center justify-between gap-3 px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded-lg transition-colors cursor-pointer text-left";
+    "w-full flex items-center justify-between gap-3 px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded-lg transition-colors cursor-pointer text-start";
 
   return (
     <>
@@ -52,7 +53,7 @@ export const OverflowMenu: React.FC = () => {
         data-no-drag="true"
         onMouseDown={(e) => e.stopPropagation()}
         style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-2 top-[42px] z-[999] w-[256px] rounded-xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-1.5"
+        className="absolute right-2 top-[42px] z-[999] w-[268px] rounded-xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-1.5"
       >
         <button
           type="button"
@@ -63,10 +64,10 @@ export const OverflowMenu: React.FC = () => {
           }}
         >
           <span className="flex items-center gap-2">
-            <PlusSquare className="w-3.5 h-3.5 text-[#a855f7]" strokeWidth={1.6} />
-            New Private Tab
+            <PlusSquare className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
+            {t.menu.newPrivate}
           </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+Shift+N</span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+N</span>
         </button>
 
         <button
@@ -79,9 +80,9 @@ export const OverflowMenu: React.FC = () => {
         >
           <span className="flex items-center gap-2">
             <Columns2 className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
-            Split Screen View
+            {t.menu.splitView}
           </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+Shift+S</span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+S</span>
         </button>
 
         <button
@@ -94,9 +95,9 @@ export const OverflowMenu: React.FC = () => {
         >
           <span className="flex items-center gap-2">
             <Command className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            Command Palette
+            {t.menu.commandPalette}
           </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+K</span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+K</span>
         </button>
 
         <div className="my-1 border-t border-[var(--border-hairline)]" />
@@ -111,9 +112,9 @@ export const OverflowMenu: React.FC = () => {
         >
           <span className="flex items-center gap-2">
             <BookOpen className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            Reader Mode
+            {t.menu.readerMode}
           </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+Shift+R</span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+R</span>
         </button>
 
         <button
@@ -126,7 +127,7 @@ export const OverflowMenu: React.FC = () => {
         >
           <span className="flex items-center gap-2">
             <Camera className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            Capture Screenshot
+            {t.menu.screenshot}
           </span>
         </button>
 
@@ -140,57 +141,7 @@ export const OverflowMenu: React.FC = () => {
         >
           <span className="flex items-center gap-2">
             <EyeOff className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            {privacyBlur ? "Disable Privacy Blur" : "Privacy Blur Mode"}
-          </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+Shift+B</span>
-        </button>
-
-        <div className="my-1 border-t border-[var(--border-hairline)]" />
-
-        <button
-          type="button"
-          className={itemCls}
-          onClick={() => setBookmarksOpen(true)}
-        >
-          <span className="flex items-center gap-2">
-            <Bookmark className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            Bookmarks
-          </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+B</span>
-        </button>
-
-        <button
-          type="button"
-          className={itemCls}
-          onClick={() => setHistoryOpen(true)}
-        >
-          <span className="flex items-center gap-2">
-            <History className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            History
-          </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+H</span>
-        </button>
-
-        <button
-          type="button"
-          className={itemCls}
-          onClick={() => setDownloadsOpen(true)}
-        >
-          <span className="flex items-center gap-2">
-            <Download className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            Downloads
-          </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+J</span>
-        </button>
-
-        <button
-          type="button"
-          className={itemCls}
-          onClick={() => setNotesOpen(true)}
-        >
-          <span className="flex items-center gap-2">
-            <StickyNote className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            Quick Notes
+            {privacyBlur ? t.menu.revealPages : t.menu.privacyBlur}
           </span>
         </button>
 
@@ -201,14 +152,48 @@ export const OverflowMenu: React.FC = () => {
           className={itemCls}
           onClick={() => {
             setOpen(false);
-            organizeTabsWithAi();
+            setBookmarksBarVisible(!bookmarksBarVisible);
           }}
         >
           <span className="flex items-center gap-2">
-            <Layers className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
-            Organize Tabs Smartly
+            <Bookmark className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
+            {t.menu.bookmarksBar}
+          </span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+B</span>
+        </button>
+
+        <button type="button" className={itemCls} onClick={() => setBookmarksOpen(true)}>
+          <span className="flex items-center gap-2">
+            <Bookmark className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
+            {t.menu.bookmarks}
+          </span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+B</span>
+        </button>
+
+        <button type="button" className={itemCls} onClick={() => setHistoryOpen(true)}>
+          <span className="flex items-center gap-2">
+            <History className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
+            {t.menu.history}
+          </span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+H</span>
+        </button>
+
+        <button type="button" className={itemCls} onClick={() => setDownloadsOpen(true)}>
+          <span className="flex items-center gap-2">
+            <Download className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
+            {t.menu.downloads}
+          </span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+J</span>
+        </button>
+
+        <button type="button" className={itemCls} onClick={() => setNotesOpen(true)}>
+          <span className="flex items-center gap-2">
+            <StickyNote className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
+            {t.menu.notes}
           </span>
         </button>
+
+        <div className="my-1 border-t border-[var(--border-hairline)]" />
 
         <button
           type="button"
@@ -219,19 +204,15 @@ export const OverflowMenu: React.FC = () => {
           }}
         >
           <span className="flex items-center gap-2">
-            <Zap className="w-3.5 h-3.5 text-[var(--shield-green)]" strokeWidth={1.6} />
-            Sleep Idle Tabs &amp; Purge RAM
+            <Zap className="w-3.5 h-3.5 text-[var(--status-ok)]" strokeWidth={1.6} />
+            {t.menu.saveMemory}
           </span>
         </button>
 
-        <button
-          type="button"
-          className={itemCls}
-          onClick={() => setMigratorOpen(true)}
-        >
+        <button type="button" className={itemCls} onClick={() => openSettings("import")}>
           <span className="flex items-center gap-2">
-            <Import className="w-3.5 h-3.5 text-[#f97316]" strokeWidth={1.6} />
-            Import from Brave...
+            <Import className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
+            {t.menu.importData}
           </span>
         </button>
 
@@ -245,21 +226,17 @@ export const OverflowMenu: React.FC = () => {
         >
           <span className="flex items-center gap-2">
             <Code2 className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            Developer Tools
+            {t.menu.devTools}
           </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">F12</span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">F12</span>
         </button>
 
-        <button
-          type="button"
-          className={itemCls}
-          onClick={() => openSettings("general")}
-        >
+        <button type="button" className={itemCls} onClick={() => openSettings("general")}>
           <span className="flex items-center gap-2">
             <Settings className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
-            Kova Settings
+            {t.menu.settings}
           </span>
-          <span className="text-[11px] font-mono text-[var(--text-muted)]">Ctrl+,</span>
+          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+,</span>
         </button>
       </div>
     </>

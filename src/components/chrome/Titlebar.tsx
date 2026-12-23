@@ -4,7 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Mic,
   MoreHorizontal,
   PanelLeft,
   RotateCw,
@@ -12,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
+import { useT } from "../../i18n/translations";
 import { KovaLogo } from "../brand/KovaLogo";
 import { Omnibox } from "./Omnibox";
 import { TabStrip } from "./TabStrip";
@@ -25,25 +25,22 @@ export const Titlebar: React.FC = () => {
   const tabs = useKovaStore((s) => s.tabs);
   const activeTabId = useKovaStore((s) => s.activeTabId);
   const shield = useKovaStore((s) => s.shield);
-  const aiPanelOpen = useKovaStore((s) => s.aiPanelOpen);
-  const voiceState = useKovaStore((s) => s.voiceState);
 
   const goBack = useKovaStore((s) => s.goBack);
   const goForward = useKovaStore((s) => s.goForward);
   const reloadTab = useKovaStore((s) => s.reloadTab);
   const stopTab = useKovaStore((s) => s.stopTab);
   const setShieldOpen = useKovaStore((s) => s.setShieldOpen);
-  const setAiPanelOpen = useKovaStore((s) => s.setAiPanelOpen);
   const setOverflowOpen = useKovaStore((s) => s.setOverflowOpen);
   const overflowOpen = useKovaStore((s) => s.overflowOpen);
   const shieldOpen = useKovaStore((s) => s.shieldOpen);
   const downloads = useKovaStore((s) => s.downloads);
   const downloadsOpen = useKovaStore((s) => s.downloadsOpen);
   const setDownloadsOpen = useKovaStore((s) => s.setDownloadsOpen);
+  const t = useT();
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  const activeTab = tabs.find((tItem) => tItem.id === activeTabId) ?? null;
 
-  // Loading progress rail (scaleX GPU-composited)
   const [railVisible, setRailVisible] = useState(false);
   const [railScale, setRailScale] = useState(0);
 
@@ -109,11 +106,12 @@ export const Titlebar: React.FC = () => {
     >
       <MediaPill />
 
-      {/* Shield Instrument Pill */}
+      {/* Friendly Ad Blocker Button */}
       <button
         type="button"
         onClick={() => setShieldOpen(!shieldOpen)}
-        title="Kova Shield — Network & Cosmetic Protection"
+        title={t.toolbar.adBlockerTip}
+        aria-label={t.toolbar.adBlocker}
         className="h-[26px] px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-hover)] flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] kova-micro cursor-pointer"
       >
         <span
@@ -123,6 +121,7 @@ export const Titlebar: React.FC = () => {
           className="w-1.5 h-1.5 rounded-full shrink-0"
         />
         <Shield className="w-[14px] h-[14px]" strokeWidth={1.6} />
+        <span className="hidden md:inline">{t.toolbar.adBlocker}</span>
         {shieldCount > 0 && (
           <span className="kova-num font-mono text-[10.5px] text-[var(--text-primary)]">
             {shieldCount}
@@ -130,12 +129,12 @@ export const Titlebar: React.FC = () => {
         )}
       </button>
 
-      {/* Downloads Button with SVG Circular Progress Ring */}
+      {/* Downloads Button with Sky Blue SVG Progress Ring */}
       <button
         type="button"
         onClick={() => setDownloadsOpen(!downloadsOpen)}
-        title="Downloads (Ctrl+J)"
-        aria-label="Downloads"
+        title={t.toolbar.downloads}
+        aria-label={t.toolbar.downloads}
         className={`relative w-7 h-7 rounded-lg flex items-center justify-center kova-micro cursor-pointer ${
           downloadsOpen
             ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
@@ -179,33 +178,11 @@ export const Titlebar: React.FC = () => {
         )}
       </button>
 
-      {/* Minimal Monochrome Jarvis Keycap */}
-      <button
-        type="button"
-        onClick={() => setAiPanelOpen(!aiPanelOpen)}
-        title="Jarvis Assistant (Alt+Space)"
-        className={`h-[26px] px-2.5 rounded-lg border flex items-center gap-1.5 text-[11.5px] font-medium kova-micro cursor-pointer ${
-          aiPanelOpen || voiceState !== "IDLE"
-            ? "bg-[var(--bg-hover)] border-[var(--border-strong)] text-[var(--text-primary)]"
-            : "bg-[var(--bg-surface-elevated)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-        }`}
-      >
-        {voiceState === "LISTENING" ? (
-          <span
-            style={{ backgroundColor: "var(--accent)" }}
-            className="w-1.5 h-1.5 rounded-full kova-orb-pulse"
-          />
-        ) : (
-          <Mic className="w-[13px] h-[13px]" strokeWidth={1.65} />
-        )}
-        <span className="hidden sm:inline">Jarvis</span>
-      </button>
-
       <button
         type="button"
         onClick={() => setOverflowOpen(!overflowOpen)}
-        title="More Tools & Settings"
-        aria-label="Menu"
+        title={t.toolbar.menu}
+        aria-label={t.toolbar.menu}
         className={`w-7 h-7 rounded-lg flex items-center justify-center kova-micro cursor-pointer ${
           overflowOpen
             ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
@@ -227,7 +204,7 @@ export const Titlebar: React.FC = () => {
         <button
           type="button"
           onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          title="Toggle Sidebar (Ctrl+B)"
+          title={t.toolbar.sidebar}
           className={navBtnCls}
         >
           <PanelLeft className="w-[15px] h-[15px]" strokeWidth={1.6} />
@@ -237,7 +214,7 @@ export const Titlebar: React.FC = () => {
         type="button"
         disabled={!activeTab?.canGoBack}
         onClick={() => goBack()}
-        title="Back (Alt+Left)"
+        title={t.toolbar.back}
         className={navBtnCls}
       >
         <ChevronLeft className="w-[15px] h-[15px]" strokeWidth={1.6} />
@@ -246,7 +223,7 @@ export const Titlebar: React.FC = () => {
         type="button"
         disabled={!activeTab?.canGoForward}
         onClick={() => goForward()}
-        title="Forward (Alt+Right)"
+        title={t.toolbar.forward}
         className={navBtnCls}
       >
         <ChevronRight className="w-[15px] h-[15px]" strokeWidth={1.6} />
@@ -254,7 +231,7 @@ export const Titlebar: React.FC = () => {
       <button
         type="button"
         onClick={() => (activeTab?.isLoading ? stopTab() : reloadTab())}
-        title={activeTab?.isLoading ? "Stop Loading" : "Reload (Ctrl+R)"}
+        title={activeTab?.isLoading ? t.toolbar.stop : t.toolbar.reload}
         className={navBtnCls}
       >
         {activeTab?.isLoading ? (
@@ -281,11 +258,7 @@ export const Titlebar: React.FC = () => {
 
   if (layoutMode === "separate") {
     return (
-      <header
-        data-tauri-drag-region
-        className="relative z-[900] w-full select-none shrink-0"
-      >
-        {/* Row 1: 38px Tab Strip */}
+      <header data-tauri-drag-region className="relative z-[900] w-full select-none shrink-0">
         <div
           data-tauri-drag-region
           onMouseDown={handleDragMouseDown}
@@ -300,7 +273,6 @@ export const Titlebar: React.FC = () => {
           <WindowControls />
         </div>
 
-        {/* Row 2: 40px Navigation & Command Toolbar (Total = 78px exact!) */}
         <div
           data-tauri-drag-region
           onMouseDown={handleDragMouseDown}
@@ -338,7 +310,6 @@ export const Titlebar: React.FC = () => {
     );
   }
 
-  // Compact Unified 38px Bar
   return (
     <header
       data-tauri-drag-region

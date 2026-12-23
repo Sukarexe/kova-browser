@@ -7,21 +7,18 @@ use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
 use crate::agent_bridge;
-use crate::ai_agent;
 use crate::db::DbWriteOp;
 use crate::default_browser;
 use crate::extensions;
 use crate::favicon_cache;
-use crate::kova_shield::KovaShield;
-use crate::migrator;
+use crate::importer::{self, BrowserImportResult, DetectedBrowserProfile};
+use crate::kova_shield::{resolve_shield_cache_dir, KovaShield};
 use crate::models::{
-    AgentBridgeStatus, AgentBridgeTestResult, AiConfig, AiTurnRequest, AiTurnResponse,
-    BookmarkItem, BraveDiscoveryResult, BraveMigrationOptions, BraveMigrationReport, ChromeLayout,
-    CookieImportResult, CredentialItem, DefaultBrowserStatus, DownloadItem, ExtensionItem,
-    HistoryItem, OmniboxSuggestion, PasswordCsvImportResult, PerformanceStats, QuickNote,
+    AgentBridgeStatus, AgentBridgeTestResult, BookmarkItem, ChromeLayout, DefaultBrowserStatus,
+    DownloadItem, ExtensionItem, HistoryItem, OmniboxSuggestion, PerformanceStats, QuickNote,
     ScreenshotResult, SearchEngineItem, ShieldStatus, ShieldTabReport, SplitViewState, TabGroup,
     TabHistoryEntry, TabRecord, TabSleepPayload, UserscriptItem, ViewportBounds, Workspace,
-    YouTubeContext, YouTubeFastPrefs,
+    YouTubeFastPrefs,
 };
 use crate::state::AppState;
 use crate::webview_manager;
@@ -195,7 +192,7 @@ pub fn set_chrome_layout(
     state: State<'_, AppState>,
     layout_mode: String,
     sidebar_collapsed: bool,
-    ai_panel_open: bool,
+    bookmarks_bar_visible: bool,
     find_bar_open: bool,
     split_view_open: bool,
 ) -> Result<(), String> {
@@ -204,7 +201,7 @@ pub fn set_chrome_layout(
         *guard = ChromeLayout {
             layout_mode,
             sidebar_collapsed,
-            ai_panel_open,
+            bookmarks_bar_visible,
             find_bar_open,
             split_view_open,
         };
@@ -280,7 +277,7 @@ pub fn switch_workspace(
     state: State<'_, AppState>,
     workspace_id: String,
 ) -> Result<Vec<TabRecord>, String> {
-    ai_agent::close_split_view_internal(&app, &state);
+    webview_manager::close_split_view_internal(&app, &state);
     {
         let mut ws = state.active_workspace_id.lock().map_err(|e| e.to_string())?;
         *ws = workspace_id.clone();
@@ -438,7 +435,7 @@ pub fn close_tab(
         .and_then(|sv| sv.as_ref().map(|(l, r, _)| l == &tab_id || r == &tab_id))
         .unwrap_or(false);
     if touches_split {
-        ai_agent::close_split_view_internal(&app, &state);
+        webview_manager::close_split_view_internal(&app, &state);
     }
     webview_manager::close_tab_webview(&app, &state, &tab_id)?;
 
@@ -605,7 +602,7 @@ pub async fn navigate_tab(
             .and_then(|sv| sv.as_ref().map(|(l, r, _)| l == &tab_id || r == &tab_id))
             .unwrap_or(false);
         if touches_split {
-            ai_agent::close_split_view_internal(&app, &state);
+            webview_manager::close_split_view_internal(&app, &state);
         }
         webview_manager::close_tab_webview(&app, &state, &tab_id)?;
     } else {
@@ -1029,8 +1026,12 @@ pub fn remove_shield_custom_rule(
 
 #[tauri::command]
 pub async fn sync_shield_community_lists(state: State<'_, AppState>) -> Result<usize, String> {
-    let cache_dir = state.app_data_dir.join("shield");
+    let cache_dir = resolve_shield_cache_dir(&state.app_data_dir);
     KovaShield::sync_community_lists(&cache_dir).await?;
+    state.enqueue_db_write(DbWriteOp::SetSetting {
+        key: "shieldFiltersUpdatedAt".to_string(),
+        value: Utc::now().timestamp().to_string(),
+    });
     state.rebuild_shield()
 }
 
@@ -1302,50 +1303,112 @@ pub fn set_performance_mode(state: State<'_, AppState>, mode: String) -> Result<
 }
 
 // =============================================================================
-// Brave Migrator
+// Safe Multi-Browser Importer (Bookmarks & History Only — Chrome, Edge, Brave, Firefox)
 // =============================================================================
 
 #[tauri::command]
-pub fn discover_brave_profiles(custom_path: Option<String>) -> BraveDiscoveryResult {
-    migrator::discover_brave_profiles(custom_path)
+pub fn discover_installed_browsers() -> Vec<DetectedBrowserProfile> {
+    importer::discover_installed_browsers()
 }
 
 #[tauri::command]
-pub fn run_brave_migration(
+pub fn import_browser_data(
     state: State<'_, AppState>,
-    options: BraveMigrationOptions,
-) -> Result<BraveMigrationReport, String> {
-    migrator::run_migration(&state, options)
+    profile_path: String,
+    browser: String,
+    import_bookmarks: bool,
+    import_history: bool,
+) -> Result<BrowserImportResult, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    importer::import_browser_data(&db, &profile_path, &browser, import_bookmarks, import_history)
 }
 
 #[tauri::command]
-pub fn import_brave_passwords_csv(
+pub fn get_top_sites(
     state: State<'_, AppState>,
-    csv_path: String,
-    delete_after: bool,
-) -> Result<PasswordCsvImportResult, String> {
-    migrator::import_brave_passwords_csv(&state, &csv_path, delete_after)
+    limit: Option<i64>,
+) -> Result<Vec<HistoryItem>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.get_top_sites(limit.unwrap_or(12).clamp(1, 30))
 }
 
 #[tauri::command]
-pub async fn import_cookies_file(
+pub fn page_edit_action(
     app: AppHandle,
     state: State<'_, AppState>,
-    file_path: String,
-) -> Result<CookieImportResult, String> {
-    migrator::import_cookies_file(&app, &state, &file_path).await
+    tab_id: String,
+    action: String,
+) -> Result<(), String> {
+    webview_manager::page_edit_action_webview(&app, &state, &tab_id, &action)
 }
 
 #[tauri::command]
-pub fn get_credentials(state: State<'_, AppState>) -> Result<Vec<CredentialItem>, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.get_credentials()
+pub async fn save_remote_asset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    save_path: String,
+) -> Result<DownloadItem, String> {
+    let clean_url = url.trim().to_string();
+    if !(clean_url.starts_with("http://") || clean_url.starts_with("https://")) {
+        return Err("Only HTTP/HTTPS assets can be saved.".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("Kova/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(&clean_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading asset: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Server returned HTTP {}", resp.status().as_u16()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let dest = std::path::PathBuf::from(save_path.trim());
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&dest, &bytes).map_err(|e| format!("Failed saving file: {e}"))?;
+    let filename = dest
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("saved-file")
+        .to_string();
+    let item = DownloadItem {
+        id: Uuid::new_v4().to_string(),
+        url: clean_url,
+        filename,
+        filepath: dest.to_string_lossy().to_string(),
+        total_bytes: bytes.len() as i64,
+        received_bytes: bytes.len() as i64,
+        status: "completed".to_string(),
+        started_at: Utc::now().timestamp(),
+    };
+    state.enqueue_db_write(DbWriteOp::UpsertDownload(item.clone()));
+    let _ = tauri::Emitter::emit_to(&app, "main", "download-updated", item.clone());
+    Ok(item)
 }
 
 #[tauri::command]
-pub fn delete_credential(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.delete_credential(&id)
+pub fn view_page_source(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab_id: String,
+) -> Result<(), String> {
+    let url = state
+        .tabs
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&tab_id).map(|t| t.url.clone()))
+        .unwrap_or_default();
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let src_url = format!("view-source:{url}");
+        webview_manager::open_url_in_new_tab_immediate(&app, &src_url);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1392,94 +1455,8 @@ pub async fn test_agent_bridge_connection(
 }
 
 // =============================================================================
-// Kova AI ("Jarvis"), Split View & Privacy Blur
+// Split View & Privacy Blur
 // =============================================================================
-
-#[tauri::command]
-pub fn get_ai_config(state: State<'_, AppState>) -> Result<AiConfig, String> {
-    ai_agent::get_ai_config(&state)
-}
-
-#[tauri::command]
-pub fn save_ai_config(
-    state: State<'_, AppState>,
-    api_key: Option<String>,
-    model: String,
-    wake_word: String,
-    tts_enabled: bool,
-    tts_speed: f64,
-    tts_voice: String,
-) -> Result<AiConfig, String> {
-    ai_agent::save_ai_config(
-        &state,
-        api_key,
-        model,
-        wake_word,
-        tts_enabled,
-        tts_speed,
-        tts_voice,
-    )
-}
-
-#[tauri::command]
-pub async fn test_gemini_key(
-    state: State<'_, AppState>,
-    api_key: String,
-    model: String,
-) -> Result<String, String> {
-    ai_agent::test_gemini_key(&state, api_key, model).await
-}
-
-#[tauri::command]
-pub async fn ai_send_turn(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    req: AiTurnRequest,
-) -> Result<AiTurnResponse, String> {
-    ai_agent::run_ai_turn(app, &state, req).await
-}
-
-#[tauri::command]
-pub fn resolve_ai_confirmation(
-    state: State<'_, AppState>,
-    action_id: String,
-    approved: bool,
-) -> Result<(), String> {
-    let sender = state
-        .pending_ai_confirmations
-        .lock()
-        .map_err(|e| e.to_string())?
-        .remove(&action_id);
-    if let Some(tx) = sender {
-        let _ = tx.send(approved);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn organize_tabs_with_ai(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
-    ai_agent::organize_tabs_with_ai(&app, &state).await
-}
-
-#[tauri::command]
-pub async fn get_youtube_context(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<YouTubeContext, String> {
-    ai_agent::extract_youtube_context_for_active(&app, &state).await
-}
-
-#[tauri::command]
-pub fn youtube_seek_to(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    seconds: u64,
-) -> Result<(), String> {
-    ai_agent::youtube_seek_active(&app, &state, seconds)
-}
 
 #[tauri::command]
 pub fn open_split_view(
@@ -1488,7 +1465,7 @@ pub fn open_split_view(
     left_tab_id: String,
     right_tab_id: String,
 ) -> Result<SplitViewState, String> {
-    ai_agent::open_split_view_internal(&app, &state, left_tab_id, right_tab_id)
+    webview_manager::open_split_view_internal(&app, &state, left_tab_id, right_tab_id)
 }
 
 #[tauri::command]
@@ -1497,12 +1474,12 @@ pub fn set_split_view_ratio(
     state: State<'_, AppState>,
     ratio: f64,
 ) -> Result<Option<SplitViewState>, String> {
-    ai_agent::set_split_view_ratio_internal(&app, &state, ratio)
+    webview_manager::set_split_view_ratio_internal(&app, &state, ratio)
 }
 
 #[tauri::command]
 pub fn close_split_view(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    ai_agent::close_split_view_internal(&app, &state);
+    webview_manager::close_split_view_internal(&app, &state);
     Ok(())
 }
 
@@ -1512,7 +1489,7 @@ pub fn toggle_privacy_blur(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<bool, String> {
-    ai_agent::set_privacy_blur_internal(&app, &state, enabled);
+    webview_manager::set_privacy_blur_internal(&app, &state, enabled);
     Ok(enabled)
 }
 

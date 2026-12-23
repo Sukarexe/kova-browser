@@ -123,16 +123,14 @@
   display: none;
 }
 
-/* Color-bloom favorite tile favicon */
+/* Crisp full-color favorite tile favicon */
 .kova-tile-favicon {
-  filter: saturate(0.45) brightness(0.92);
-  opacity: 0.85;
-  transition: filter 150ms var(--ease-machined), opacity 150ms var(--ease-machined);
+  opacity: 1;
+  transition: transform 150ms var(--ease-machined);
 }
 
 .group:hover .kova-tile-favicon {
-  filter: saturate(1) brightness(1);
-  opacity: 1;
+  transform: scale(1.04);
 }
 
 @keyframes kovaPulseRing {

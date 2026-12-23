@@ -26,9 +26,14 @@ try {
   document.documentElement.setAttribute("data-kova-finish", finish);
   const savedGrain = localStorage.getItem("kova-grain");
   document.documentElement.setAttribute("data-kova-grain", savedGrain === "off" ? "off" : "on");
+  const savedLang = localStorage.getItem("kova-lang") === "ar" ? "ar" : "en";
+  document.documentElement.lang = savedLang;
+  document.documentElement.dir = savedLang === "ar" ? "rtl" : "ltr";
 } catch {
   document.documentElement.setAttribute("data-kova-finish", "sky");
   document.documentElement.setAttribute("data-kova-grain", "on");
+  document.documentElement.lang = "en";
+  document.documentElement.dir = "ltr";
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

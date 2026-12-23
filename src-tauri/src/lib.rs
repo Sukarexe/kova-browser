@@ -1,15 +1,12 @@
 mod agent_bridge;
-mod ai_agent;
-mod ai_safety;
 mod commands;
 mod db;
 mod default_browser;
 mod extensions;
 mod favicon_cache;
+mod importer;
 mod kova_shield;
-mod migrator;
 mod models;
-mod secure_vault;
 mod shield_rules;
 mod state;
 mod webview_manager;
@@ -335,13 +332,13 @@ pub fn run() {
             commands::purge_ram_now,
             commands::get_performance_stats,
             commands::set_performance_mode,
-            // Brave Migrator
-            commands::discover_brave_profiles,
-            commands::run_brave_migration,
-            commands::import_brave_passwords_csv,
-            commands::import_cookies_file,
-            commands::get_credentials,
-            commands::delete_credential,
+            // Safe Multi-Browser Importer & Page Context Menu Actions
+            commands::discover_installed_browsers,
+            commands::import_browser_data,
+            commands::get_top_sites,
+            commands::page_edit_action,
+            commands::save_remote_asset,
+            commands::view_page_source,
             commands::get_search_engines,
             // Agent Bridges
             commands::get_agent_bridge_status,
@@ -349,15 +346,7 @@ pub fn run() {
             commands::auto_link_codex,
             commands::auto_link_antigravity,
             commands::test_agent_bridge_connection,
-            // Kova AI ("Jarvis"), Split View & Privacy Blur
-            commands::get_ai_config,
-            commands::save_ai_config,
-            commands::test_gemini_key,
-            commands::ai_send_turn,
-            commands::resolve_ai_confirmation,
-            commands::organize_tabs_with_ai,
-            commands::get_youtube_context,
-            commands::youtube_seek_to,
+            // Split View & Privacy Blur
             commands::open_split_view,
             commands::set_split_view_ratio,
             commands::close_split_view,

@@ -1,9 +1,26 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::shield_rules::{CORE_AD_PATH_PATTERNS, CORE_BLOCKED_DOMAINS};
+
+/// Benign HTTP 200 OK surrogate classification for stealth ad/bait interception.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockAction {
+    SurrogateJs,
+    SurrogateJson,
+    SurrogateGif,
+    EmptyOk,
+}
+
+pub fn resolve_shield_cache_dir(app_data_dir: &Path) -> PathBuf {
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(|base| PathBuf::from(base).join("Kova").join("shield"))
+        .unwrap_or_else(|| app_data_dir.join("shield"));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
 
 const TWO_PART_SUFFIXES: &[&str] = &[
     "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "org.au", "co.jp", "ne.jp", "or.jp",
@@ -293,12 +310,22 @@ impl KovaShield {
             }
         }
 
-        let cache_file = cache_dir.join("community_domains.txt");
-        if let Ok(contents) = fs::read_to_string(&cache_file) {
-            for line in contents.lines() {
-                let d = Self::clean_rule_line(line);
-                if !d.is_empty() && Self::insert_domain(&mut root, &d) {
-                    seen_domains.insert(d);
+        let filters_file = cache_dir.join("filters.txt");
+        let legacy_file = cache_dir.join("community_domains.txt");
+        let source_file = if filters_file.is_file() {
+            Some(filters_file)
+        } else if legacy_file.is_file() {
+            Some(legacy_file)
+        } else {
+            None
+        };
+        if let Some(file) = source_file {
+            if let Ok(contents) = fs::read_to_string(&file) {
+                for line in contents.lines() {
+                    let d = Self::clean_rule_line(line);
+                    if !d.is_empty() && Self::insert_domain(&mut root, &d) {
+                        seen_domains.insert(d);
+                    }
                 }
             }
         }
@@ -561,7 +588,10 @@ impl KovaShield {
                 (matches!(hb[0], b'm' | b'M') && eq_ascii_ci(host, "myaccount.google.com"))
                     || (matches!(hb[0], b'f' | b'F') && eq_ascii_ci(host, "fonts.googleapis.com"))
             }
-            21 => matches!(hb[0], b'o' | b'O') && eq_ascii_ci(host, "oauth2.googleapis.com"),
+            21 => {
+                (matches!(hb[0], b'o' | b'O') && eq_ascii_ci(host, "oauth2.googleapis.com"))
+                    || (matches!(hb[0], b'j' | b'J') && eq_ascii_ci(host, "jnn-pa.googleapis.com"))
+            }
             25 => {
                 matches!(hb[0], b'l' | b'L') && eq_ascii_ci(host, "lh3.googleusercontent.com")
             }
@@ -569,18 +599,88 @@ impl KovaShield {
         }
     }
 
-    /// Zero-allocation network blocker hot path evaluated directly on raw `&str` slices.
     #[inline]
-    pub fn should_block_fast<'a>(
+    fn is_protected_youtube_endpoint(host: &str, pq: &str) -> bool {
+        let root = root_domain_slice(host);
+        if eq_ascii_ci(root, "googlevideo.com") {
+            return starts_with_ascii_ci(pq, "/videoplayback");
+        }
+        if eq_ascii_ci(root, "youtube.com") {
+            if starts_with_ascii_ci(pq, "/youtubei/v1/player/ad_break") {
+                return false;
+            }
+            return starts_with_ascii_ci(pq, "/youtubei/v1/player")
+                || starts_with_ascii_ci(pq, "/youtubei/v1/next")
+                || starts_with_ascii_ci(pq, "/s/player/")
+                || starts_with_ascii_ci(pq, "/embed/");
+        }
+        false
+    }
+
+    #[inline]
+    fn classify_block_action(host: &str, pq: &str) -> BlockAction {
+        let path_end = pq.bytes().position(|b| b == b'?').unwrap_or(pq.len());
+        let path = &pq[..path_end];
+        if (path.len() >= 3 && path[path.len() - 3..].eq_ignore_ascii_case(".js"))
+            || starts_with_ascii_ci(path, "/pagead/js/")
+            || (path.len() >= 14
+                && path.as_bytes().windows(14).any(|w| w.eq_ignore_ascii_case(b"adsbygoogle.js")))
+        {
+            return BlockAction::SurrogateJs;
+        }
+        if eq_ascii_ci(host, "doubleclick.net")
+            || eq_ascii_ci(root_domain_slice(host), "doubleclick.net")
+            || eq_ascii_ci(root_domain_slice(host), "googlesyndication.com")
+            || eq_ascii_ci(root_domain_slice(host), "googleadservices.com")
+        {
+            if path.len() >= 4
+                && (path[path.len() - 4..].eq_ignore_ascii_case(".gif")
+                    || path[path.len() - 4..].eq_ignore_ascii_case(".png")
+                    || path[path.len() - 4..].eq_ignore_ascii_case(".jpg"))
+            {
+                return BlockAction::SurrogateGif;
+            }
+            if path.len() >= 5 && path[path.len() - 5..].eq_ignore_ascii_case(".webp") {
+                return BlockAction::SurrogateGif;
+            }
+            if path.as_bytes().windows(6).any(|w| w.eq_ignore_ascii_case(b"/pixel"))
+                || path.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"/collect"))
+            {
+                return BlockAction::SurrogateGif;
+            }
+        }
+        if starts_with_ascii_ci(path, "/api/stats/ads")
+            || starts_with_ascii_ci(path, "/ptracking")
+            || starts_with_ascii_ci(path, "/pagead/interaction")
+            || starts_with_ascii_ci(path, "/get_midroll_info")
+            || starts_with_ascii_ci(path, "/youtubei/v1/player/ad_break")
+        {
+            return BlockAction::SurrogateJson;
+        }
+        if (path.len() >= 4
+            && (path[path.len() - 4..].eq_ignore_ascii_case(".gif")
+                || path[path.len() - 4..].eq_ignore_ascii_case(".png")
+                || path[path.len() - 4..].eq_ignore_ascii_case(".jpg")))
+            || (path.len() >= 5 && path[path.len() - 5..].eq_ignore_ascii_case(".webp"))
+            || path.as_bytes().windows(6).any(|w| w.eq_ignore_ascii_case(b"/pixel"))
+            || path.as_bytes().windows(7).any(|w| w.eq_ignore_ascii_case(b"/beacon"))
+        {
+            return BlockAction::SurrogateGif;
+        }
+        BlockAction::EmptyOk
+    }
+
+    /// Zero-allocation stealth classifier returning matched domain + 200 OK surrogate type.
+    #[inline]
+    pub fn classify_request<'a>(
         &self,
         url: &'a str,
         page_url_or_host: &str,
-    ) -> Option<&'a str> {
+    ) -> Option<(&'a str, BlockAction)> {
         let ub = url.as_bytes();
         if !self.global_enabled {
             return None;
         }
-        // Only inspect http:// and https:// (skips blob:, data:, file:, about:, javascript:, tauri:, asset:)
         let is_http = (ub.len() >= 8 && ub[..8].eq_ignore_ascii_case(b"https://"))
             || (ub.len() >= 7 && ub[..7].eq_ignore_ascii_case(b"http://"));
         if !is_http {
@@ -594,22 +694,23 @@ impl KovaShield {
         }
 
         let host = extract_host_slice(url)?;
-
-        // Never intercept critical Google auth / font / YouTube static media hosts
         if Self::is_critical_allowlist_host(host) {
             return None;
         }
 
-        // 1. O(1) prefix block check
+        let pq = extract_path_query_slice(url);
+        if Self::is_protected_youtube_endpoint(host, pq) {
+            return None;
+        }
+
         if (starts_with_ascii_ci(host, "ads.")
             || starts_with_ascii_ci(host, "adserver.")
             || starts_with_ascii_ci(host, "adservice."))
             && !Self::is_direct_download_url(url)
         {
-            return Some(host);
+            return Some((host, Self::classify_block_action(host, pq)));
         }
 
-        // 2. Determine first-party status and run O(labels) Trie check BEFORE path scan
         let is_first_party = if !page_url_or_host.is_empty() {
             if let Some(page_host) = extract_host_slice(page_url_or_host) {
                 eq_ascii_ci(root_domain_slice(host), root_domain_slice(page_host))
@@ -621,16 +722,25 @@ impl KovaShield {
         };
 
         if !is_first_party && self.check_host(host) && !Self::is_direct_download_url(url) {
-            return Some(host);
+            return Some((host, Self::classify_block_action(host, pq)));
         }
 
-        // 3. Single-pass high-precision ad endpoint check (never blocks videoplayback or player API)
-        let pq = extract_path_query_slice(url);
         if pq.len() >= 8 && matches_core_ad_path(pq) && !Self::is_direct_download_url(url) {
-            return Some(host);
+            return Some((host, Self::classify_block_action(host, pq)));
         }
 
         None
+    }
+
+    /// Zero-allocation network blocker hot path evaluated directly on raw `&str` slices.
+    #[cfg(test)]
+    #[inline]
+    pub fn should_block_fast<'a>(
+        &self,
+        url: &'a str,
+        page_url_or_host: &str,
+    ) -> Option<&'a str> {
+        self.classify_request(url, page_url_or_host).map(|(h, _)| h)
     }
 
     pub async fn sync_community_lists(cache_dir: &Path) -> Result<usize, String> {
@@ -643,8 +753,8 @@ impl KovaShield {
             .map_err(|e| format!("HTTP client error: {e}"))?;
 
         let sources = [
+            "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt",
             "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
-            "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
         ];
 
         let mut merged: HashSet<String> = HashSet::new();
@@ -664,13 +774,13 @@ impl KovaShield {
         }
 
         if merged.is_empty() {
-            return Err("Could not reach community filter mirrors".to_string());
+            return Err("Could not reach community filter lists".to_string());
         }
 
         let mut list: Vec<String> = merged.into_iter().collect();
         list.sort();
         let count = list.len();
-        fs::write(cache_dir.join("community_domains.txt"), list.join("\n"))
+        fs::write(cache_dir.join("filters.txt"), list.join("\n"))
             .map_err(|e| format!("Failed writing shield cache: {e}"))?;
         Ok(count)
     }
@@ -889,6 +999,69 @@ mod tests {
         assert!(
             ns_per_check < 5_000,
             "Expected < 5000 ns/check, got {ns_per_check} ns"
+        );
+    }
+
+    #[test]
+    fn stealth_allows_youtube_player_and_returns_surrogates() {
+        use super::BlockAction;
+        let shield = test_shield();
+        assert!(shield
+            .classify_request(
+                "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_none());
+        assert!(shield
+            .classify_request(
+                "https://www.youtube.com/youtubei/v1/player?key=test",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_none());
+        assert!(shield
+            .classify_request(
+                "https://www.youtube.com/youtubei/v1/next?key=test",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_none());
+        assert!(shield
+            .classify_request(
+                "https://www.youtube.com/s/player/1234/base.js",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_none());
+        assert!(shield
+            .classify_request(
+                "https://rr1---sn-abc.googlevideo.com/videoplayback?id=123",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_none());
+        assert_eq!(
+            shield
+                .classify_request(
+                    "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+                    "https://www.youtube.com/"
+                )
+                .map(|(_, a)| a),
+            Some(BlockAction::SurrogateJs)
+        );
+        assert_eq!(
+            shield
+                .classify_request(
+                    "https://www.youtube.com/api/stats/ads?ns=yt",
+                    "https://www.youtube.com/watch?v=abc"
+                )
+                .map(|(_, a)| a),
+            Some(BlockAction::SurrogateJson)
+        );
+        assert_eq!(
+            shield
+                .classify_request(
+                    "https://www.youtube.com/ptracking?video_id=123",
+                    "https://www.youtube.com/watch?v=abc"
+                )
+                .map(|(_, a)| a),
+            Some(BlockAction::SurrogateJson)
         );
     }
 }

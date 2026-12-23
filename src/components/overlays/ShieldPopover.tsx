@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw, Settings, Shield, ShieldCheck, ShieldOff } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
+import { useT } from "../../i18n/translations";
 import type { ShieldTabReport } from "../../types/kova";
 
 function extractDomain(url: string): string {
@@ -24,11 +25,12 @@ export const ShieldPopover: React.FC = () => {
   const refreshShield = useKovaStore((s) => s.refreshShield);
   const openSettings = useKovaStore((s) => s.openSettings);
   const showToast = useKovaStore((s) => s.showToast);
+  const t = useT();
 
   const [report, setReport] = useState<ShieldTabReport | null>(null);
   const [syncing, setSyncing] = useState(false);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  const activeTab = tabs.find((tb) => tb.id === activeTabId) ?? null;
   const domain = extractDomain(activeTab?.url ?? "");
   const domainWhitelisted = Boolean(domain && shield.whitelistedDomains.includes(domain));
 
@@ -54,15 +56,15 @@ export const ShieldPopover: React.FC = () => {
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             {shield.globalEnabled ? (
-              <ShieldCheck className="w-5 h-5 text-[var(--shield-green)]" />
+              <ShieldCheck className="w-5 h-5 text-[var(--status-ok)]" />
             ) : (
               <ShieldOff className="w-5 h-5 text-[var(--text-muted)]" />
             )}
             <div>
-              <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">Kova Shield</h3>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Pure-Rust Network &amp; YouTube Ad-Stripper
-              </p>
+              <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                {t.adblock.title}
+              </h3>
+              <p className="text-[11px] text-[var(--text-secondary)]">{t.adblock.subtitle}</p>
             </div>
           </div>
 
@@ -71,82 +73,84 @@ export const ShieldPopover: React.FC = () => {
             onClick={toggleShieldGlobal}
             className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium cursor-pointer transition-colors ${
               shield.globalEnabled
-                ? "bg-[var(--shield-green)] text-white"
+                ? "bg-[var(--status-ok)] text-[#06140c]"
                 : "bg-[var(--bg-hover)] text-[var(--text-secondary)]"
             }`}
           >
-            {shield.globalEnabled ? "Active" : "Paused"}
+            {shield.globalEnabled ? t.adblock.active : t.adblock.paused}
           </button>
         </div>
 
-        {/* Counters */}
         <div className="grid grid-cols-2 gap-2 mb-3">
           <div className="p-2.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)]">
             <div className="kova-num text-[18px] font-semibold text-[var(--text-primary)]">
               {(report?.blockedCount ?? activeTab?.blockedCount ?? 0).toLocaleString()}
             </div>
-            <div className="text-[11px] text-[var(--text-secondary)]">Blocked on this tab</div>
+            <div className="text-[11px] text-[var(--text-secondary)]">{t.adblock.blockedTab}</div>
           </div>
           <div className="p-2.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)]">
-            <div className="kova-num text-[18px] font-semibold text-[var(--shield-green)]">
+            <div className="kova-num text-[18px] font-semibold text-[var(--status-ok)]">
               {shield.totalBlocked.toLocaleString()}
             </div>
             <div className="text-[11px] text-[var(--text-secondary)]">
-              Total ({shield.ruleCount} rules)
+              {t.adblock.blockedTotal}
             </div>
           </div>
         </div>
 
-        {/* Per-site Toggle */}
         {domain && (
           <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] mb-3">
             <div className="min-w-0 pr-2">
-              <div className="text-[12px] font-mono text-[var(--text-primary)] truncate">
+              <div dir="ltr" className="text-[12px] font-mono text-[var(--text-primary)] truncate">
                 {domain}
               </div>
               <div className="text-[10.5px] text-[var(--text-secondary)]">
-                {domainWhitelisted ? "Shield paused on this site" : "Full protection active"}
+                {domainWhitelisted ? t.adblock.sitePaused : t.adblock.siteProtected}
               </div>
             </div>
             <button
               type="button"
               onClick={() => toggleShieldDomain(domain)}
+              style={
+                domainWhitelisted
+                  ? { backgroundColor: "var(--accent)", color: "var(--accent-ink)" }
+                  : undefined
+              }
               className={`h-7 px-2.5 rounded-lg text-[11.5px] font-medium shrink-0 cursor-pointer ${
                 domainWhitelisted
-                  ? "bg-[var(--accent)] text-white"
+                  ? ""
                   : "bg-[var(--bg-hover)] text-[var(--text-primary)]"
               }`}
             >
-              {domainWhitelisted ? "Enable" : "Pause Site"}
+              {domainWhitelisted ? t.adblock.enableSite : t.adblock.pauseSite}
             </button>
           </div>
         )}
 
-        {/* Recent Blocked Ring Buffer */}
         <div className="mb-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
-            Recently Blocked Requests
+          <div className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
+            {t.adblock.recent}
           </div>
           <div className="max-h-32 overflow-y-auto rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
             {report && report.recentDomains.length > 0 ? (
               report.recentDomains.slice(0, 20).map((item, i) => (
                 <div
                   key={`${item}-${i}`}
+                  dir="ltr"
                   className="px-2.5 py-1.5 flex items-center gap-2 text-[11.5px] font-mono text-[var(--text-secondary)]"
                 >
-                  <Shield className="w-3 h-3 text-[var(--shield-green)] shrink-0" />
+                  <Shield className="w-3 h-3 text-[var(--status-ok)] shrink-0" />
                   <span className="truncate">{item}</span>
                 </div>
               ))
             ) : (
               <div className="px-3 py-3 text-[11.5px] text-[var(--text-muted)] text-center">
-                No ad/tracker requests intercepted yet on this tab.
+                {t.adblock.noneYet}
               </div>
             )}
           </div>
         </div>
 
-        {/* Footer Actions */}
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -155,7 +159,7 @@ export const ShieldPopover: React.FC = () => {
               setSyncing(true);
               try {
                 const count = await syncShieldLists();
-                showToast(`Kova Shield updated: ${count} rules active`, "success");
+                showToast(`Ad Blocker updated (${count} rules)`, "success");
               } catch (err) {
                 showToast(String(err), "error");
               } finally {
@@ -165,7 +169,7 @@ export const ShieldPopover: React.FC = () => {
             className="h-8 px-2.5 rounded-lg bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
-            <span>Update Lists</span>
+            <span>{syncing ? t.adblock.updating : t.adblock.updateFilters}</span>
           </button>
 
           <button
@@ -177,7 +181,7 @@ export const ShieldPopover: React.FC = () => {
             className="h-8 px-2.5 rounded-lg bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[11.5px] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5" />
-            <span>Manage Rules</span>
+            <span>{t.adblock.manageRules}</span>
           </button>
         </div>
       </div>

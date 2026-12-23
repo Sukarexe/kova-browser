@@ -1,21 +1,21 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, CornerDownLeft, Edit2, ExternalLink, Plus, Trash2, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
+import { useT } from "../../i18n/translations";
 import { SEARCH_ENGINES } from "../../utils/searchUrl";
+import { SiteIcon, cleanSiteTitle, getBuiltInBrand } from "../../utils/siteIcons";
 import type { BookmarkItem, SearchEngineId } from "../../types/kova";
 import { KovaLogo } from "../brand/KovaLogo";
 import { ClockReadout } from "../ClockReadout";
 
 const ENGINE_ORDER: SearchEngineId[] = ["google", "youtube", "github", "duckduckgo"];
 
-function getDomainInitial(url: string, title: string): string {
-  const cleanTitle = title.trim();
-  if (cleanTitle) return cleanTitle[0].toUpperCase();
-  try {
-    return new URL(url).hostname.replace(/^www\./, "")[0]?.toUpperCase() || "K";
-  } catch {
-    return "K";
-  }
+interface ShortcutTile {
+  id: string;
+  title: string;
+  url: string;
+  favicon: string | null;
+  bookmark?: BookmarkItem;
 }
 
 export const StartPage: React.FC = () => {
@@ -25,15 +25,15 @@ export const StartPage: React.FC = () => {
   const navigateActive = useKovaStore((s) => s.navigateActive);
   const createTab = useKovaStore((s) => s.createTab);
   const bookmarks = useKovaStore((s) => s.bookmarks);
+  const topSites = useKovaStore((s) => s.topSites);
   const addBookmark = useKovaStore((s) => s.addBookmark);
   const deleteBookmark = useKovaStore((s) => s.deleteBookmark);
+  const shield = useKovaStore((s) => s.shield);
   const globalBlockedCount = useKovaStore((s) => s.globalBlockedCount);
   const setShieldOpen = useKovaStore((s) => s.setShieldOpen);
-  const openSettings = useKovaStore((s) => s.openSettings);
-  const kovaSearchSkinEnabled = useKovaStore((s) => s.kovaSearchSkinEnabled);
-  const ytPrefs = useKovaStore((s) => s.ytPrefs);
   const faviconCache = useKovaStore((s) => s.faviconCache);
   const loadFavicon = useKovaStore((s) => s.loadFavicon);
+  const t = useT();
 
   const [query, setQuery] = useState("");
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
@@ -41,17 +41,60 @@ export const StartPage: React.FC = () => {
   const [editingItem, setEditingItem] = useState<BookmarkItem | null>(null);
   const [newSiteTitle, setNewSiteTitle] = useState("");
   const [newSiteUrl, setNewSiteUrl] = useState("");
-  const [tileMenu, setTileMenu] = useState<{ item: BookmarkItem; x: number; y: number } | null>(
+  const [tileMenu, setTileMenu] = useState<{ tile: ShortcutTile; x: number; y: number } | null>(
     null
   );
   const engineWrapRef = useRef<HTMLDivElement>(null);
 
-  const speedDial = bookmarks.filter((b) => !b.isFolder && Boolean(b.url)).slice(0, 11);
+  // Blend pinned bookmarks + imported/visited top sites without duplicates
+  const speedDial = useMemo<ShortcutTile[]>(() => {
+    const seen = new Set<string>();
+    const list: ShortcutTile[] = [];
+    const normHostPath = (u: string) => {
+      try {
+        const parsed = new URL(u);
+        return `${parsed.hostname.replace(/^www\./, "").toLowerCase()}${parsed.pathname === "/" ? "" : parsed.pathname}`;
+      } catch {
+        return u.toLowerCase();
+      }
+    };
 
-  // Warm disk-cached favicons cleanly for Start Page tiles
+    for (const b of bookmarks) {
+      if (b.isFolder || !b.url) continue;
+      const key = normHostPath(b.url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: b.id,
+        title: cleanSiteTitle(b.title, b.url),
+        url: b.url,
+        favicon: b.favicon,
+        bookmark: b,
+      });
+      if (list.length >= 11) return list;
+    }
+
+    for (const h of topSites) {
+      if (!h.url || !(h.url.startsWith("http://") || h.url.startsWith("https://"))) continue;
+      const key = normHostPath(h.url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: `top-${h.id}`,
+        title: cleanSiteTitle(h.title, h.url),
+        url: h.url,
+        favicon: h.favicon,
+      });
+      if (list.length >= 11) return list;
+    }
+
+    return list;
+  }, [bookmarks, topSites]);
+
+  // Fetch high-res cached web icons only for sites without a built-in Tier 1 vector SVG
   useEffect(() => {
     for (const item of speedDial) {
-      if (item.url && !item.favicon) {
+      if (!getBuiltInBrand(item.url) && !item.favicon) {
         loadFavicon(item.url);
       }
     }
@@ -111,9 +154,8 @@ export const StartPage: React.FC = () => {
     setAddingSite(false);
   };
 
-  const getTileFavicon = (item: BookmarkItem): string | null => {
+  const getTileFavicon = (item: ShortcutTile): string | null => {
     if (item.favicon) return item.favicon;
-    if (!item.url) return null;
     try {
       return faviconCache[new URL(item.url).origin] ?? null;
     } catch {
@@ -121,50 +163,69 @@ export const StartPage: React.FC = () => {
     }
   };
 
+  const placeholderText =
+    searchEngine === "youtube"
+      ? t.start.placeholderYoutube
+      : searchEngine === "github"
+      ? t.start.placeholderGithub
+      : searchEngine === "duckduckgo"
+      ? t.start.placeholderDdg
+      : t.start.placeholderGoogle;
+
+  const adBlockerPillText = shield.globalEnabled
+    ? t.start.adBlockerActive.replace("{n}", globalBlockedCount.toLocaleString())
+    : t.start.adBlockerPaused;
+
   return (
     <div className="kova-start-surface w-full h-full overflow-y-auto">
       <div className="kova-dot-matrix" />
       <div className="kova-grain-layer" />
 
-      <div className="relative z-10 min-h-full grid grid-rows-[auto_1fr_auto]">
-        {/* Top Instrument Row */}
+      <div className="relative z-10 min-h-full grid grid-rows-[auto_1fr]">
+        {/* Top Row: Friendly Ad Blocker Pill + Clock */}
         <div className="px-7 py-5 flex items-center justify-between">
           <button
             type="button"
             onClick={() => setShieldOpen(true)}
-            className="h-7 px-3 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] font-mono text-[11px] tracking-[0.06em] uppercase text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-2 kova-micro cursor-pointer"
+            title={t.toolbar.adBlockerTip}
+            className="h-7 px-3 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-2 kova-micro cursor-pointer"
           >
             <span
-              style={{ backgroundColor: "var(--status-ok)" }}
+              style={{
+                backgroundColor: shield.globalEnabled ? "var(--status-ok)" : "var(--text-dim)",
+              }}
               className="w-1.5 h-1.5 rounded-full shrink-0"
             />
-            <span className="kova-num">SHIELD · {globalBlockedCount.toLocaleString()} BLOCKED</span>
+            <span className="kova-num">{adBlockerPillText}</span>
           </button>
 
           <ClockReadout />
         </div>
 
-        {/* Center Optical Stack */}
-        <div className="w-full max-w-[640px] mx-auto px-6 flex flex-col items-center justify-center pb-[6vh]">
+        {/* Center Stack */}
+        <div className="w-full max-w-[660px] mx-auto px-6 flex flex-col items-center justify-center pb-[10vh]">
           {/* Brand Lockup */}
           <div className="flex flex-col items-center gap-3.5 mb-8">
             <div
               style={{ boxShadow: "var(--bevel-top), var(--shadow-raised)" }}
-              className="w-[44px] h-[44px] rounded-[13px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center"
+              className="w-[46px] h-[46px] rounded-[13px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center"
             >
-              <KovaLogo size={30} />
+              <KovaLogo size={32} />
             </div>
             <div className="flex items-center gap-2.5">
               <h1 className="kova-display text-[28px] font-semibold text-[var(--text-primary)] tracking-[-0.03em]">
                 Kova
               </h1>
-              <span className="font-mono text-[10.5px] tracking-[0.04em] px-2 py-0.5 rounded-full text-[var(--text-secondary)] bg-white/[0.04] border border-[var(--border-hairline)]">
+              <span
+                dir="ltr"
+                className="font-mono text-[10.5px] tracking-[0.04em] px-2 py-0.5 rounded-full text-[var(--text-secondary)] bg-white/[0.04] border border-[var(--border-hairline)]"
+              >
                 v{appVersion}
               </span>
             </div>
           </div>
 
-          {/* Machined Command Search Pill */}
+          {/* Command Search Pill */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -176,13 +237,12 @@ export const StartPage: React.FC = () => {
               style={{ boxShadow: "var(--bevel-top), var(--shadow-raised)" }}
               className="relative flex items-center gap-2.5 h-[54px] px-2.5 rounded-[16px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] focus-within:border-[var(--accent-border)] kova-micro"
             >
-              {/* Engine Switcher Pill */}
               <div ref={engineWrapRef} className="relative shrink-0">
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setEngineMenuOpen((prev) => !prev)}
-                  title="Choose search engine (or press Tab in input)"
+                  title={t.start.engineTip}
                   className="h-8 px-2.5 rounded-[10px] bg-[var(--bg-surface-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] flex items-center gap-1.5 kova-micro cursor-pointer"
                 >
                   <span
@@ -196,7 +256,7 @@ export const StartPage: React.FC = () => {
                 {engineMenuOpen && (
                   <div
                     style={{ boxShadow: "var(--shadow-popover)" }}
-                    className="kova-popover-enter absolute left-0 top-[42px] z-40 w-52 rounded-2xl bg-[var(--bg-popover)] backdrop-blur-[18px] border border-[var(--border-popover)] p-1.5"
+                    className="kova-popover-enter absolute start-0 top-[42px] z-40 w-52 rounded-2xl bg-[var(--bg-popover)] backdrop-blur-[18px] border border-[var(--border-popover)] p-1.5"
                   >
                     {ENGINE_ORDER.map((id) => {
                       const def = SEARCH_ENGINES[id];
@@ -210,7 +270,7 @@ export const StartPage: React.FC = () => {
                             setSearchEngine(id);
                             setEngineMenuOpen(false);
                           }}
-                          className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-left kova-micro cursor-pointer ${
+                          className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-start kova-micro cursor-pointer ${
                             active
                               ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
                               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/[0.04]"
@@ -219,7 +279,7 @@ export const StartPage: React.FC = () => {
                           <div className="min-w-0">
                             <div className="text-[12.5px] font-medium">{def.label}</div>
                             {def.subtitle && (
-                              <div className="text-[10px] font-mono text-[var(--text-muted)]">
+                              <div className="text-[10px] text-[var(--text-muted)]">
                                 {def.subtitle}
                               </div>
                             )}
@@ -252,7 +312,7 @@ export const StartPage: React.FC = () => {
                     submitSearch();
                   }
                 }}
-                placeholder={SEARCH_ENGINES[searchEngine].placeholder}
+                placeholder={placeholderText}
                 className="flex-1 min-w-0 bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
                 autoFocus
               />
@@ -266,8 +326,8 @@ export const StartPage: React.FC = () => {
               <button
                 type="submit"
                 onMouseDown={(e) => e.preventDefault()}
-                title="Search or open URL (Enter)"
-                aria-label="Submit search"
+                title={t.start.submitTip}
+                aria-label={t.start.submitTip}
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-ink)",
@@ -280,7 +340,7 @@ export const StartPage: React.FC = () => {
             </div>
           </form>
 
-          {/* Add / Edit Shortcut Compact Sheet */}
+          {/* Add / Edit Shortcut */}
           {addingSite && (
             <form
               onSubmit={handleSaveShortcut}
@@ -291,14 +351,15 @@ export const StartPage: React.FC = () => {
                 type="text"
                 value={newSiteTitle}
                 onChange={(e) => setNewSiteTitle(e.target.value)}
-                placeholder="Name"
+                placeholder={t.start.nameLabel}
                 className="sm:w-36 h-8 px-2.5 rounded-lg bg-[var(--bg-well)] border border-[var(--border-hairline)] focus:border-[var(--accent-border)] text-[12.5px] text-[var(--text-primary)] outline-none"
               />
               <input
                 type="text"
+                dir="ltr"
                 value={newSiteUrl}
                 onChange={(e) => setNewSiteUrl(e.target.value)}
-                placeholder="https://example.com"
+                placeholder={t.start.urlLabel}
                 className="flex-1 h-8 px-2.5 rounded-lg bg-[var(--bg-well)] border border-[var(--border-hairline)] focus:border-[var(--accent-border)] text-[12.5px] font-mono text-[var(--text-primary)] outline-none"
                 required
               />
@@ -306,9 +367,9 @@ export const StartPage: React.FC = () => {
                 <button
                   type="submit"
                   style={{ backgroundColor: "var(--accent)", color: "var(--accent-ink)" }}
-                  className="h-8 px-3 rounded-lg text-[12px] font-medium cursor-pointer"
+                  className="h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer"
                 >
-                  {editingItem ? "Update" : "Save"}
+                  {editingItem ? t.start.updateBtn : t.start.saveBtn}
                 </button>
                 <button
                   type="button"
@@ -324,40 +385,29 @@ export const StartPage: React.FC = () => {
             </form>
           )}
 
-          {/* Gallery-Grade Borderless Favorites Grid */}
-          <div className="w-full mt-9 grid grid-cols-4 sm:grid-cols-6 gap-5 justify-items-center">
+          {/* Crisp Full-Color Favorites & Top Sites Grid (88px column spacing) */}
+          <div className="w-full mt-9 grid grid-cols-3 sm:grid-cols-6 gap-x-3 gap-y-5 justify-items-center">
             {speedDial.map((item) => {
               const icon = getTileFavicon(item);
               return (
                 <div
                   key={item.id}
-                  onClick={() => item.url && navigateActive(item.url)}
+                  onClick={() => navigateActive(item.url)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setTileMenu({ item, x: e.clientX, y: e.clientY });
+                    setTileMenu({ tile: item, x: e.clientX, y: e.clientY });
                   }}
-                  className="group relative w-[72px] flex flex-col items-center gap-2 cursor-pointer"
+                  title={item.url}
+                  className="group relative w-[88px] flex flex-col items-center gap-2 cursor-pointer"
                 >
                   <div
                     style={{ boxShadow: "var(--bevel-top), var(--shadow-tile)" }}
-                    className="relative w-[60px] h-[60px] rounded-[16px] bg-[var(--bg-tile)] group-hover:bg-[var(--bg-tile-hover)] border border-[var(--border-hairline)] flex items-center justify-center text-[17px] font-medium text-[var(--text-primary)] kova-micro group-hover:-translate-y-[2px]"
+                    className="relative w-[60px] h-[60px] rounded-[16px] bg-[var(--bg-tile)] group-hover:bg-[var(--bg-tile-hover)] border border-[var(--border-hairline)] flex items-center justify-center overflow-hidden kova-micro group-hover:-translate-y-[2px]"
                   >
-                    {icon ? (
-                      <img
-                        src={icon}
-                        alt=""
-                        className="kova-tile-favicon w-6 h-6 rounded-md object-contain"
-                      />
-                    ) : (
-                      <span className="kova-tile-favicon">
-                        {getDomainInitial(item.url ?? "", item.title)}
-                      </span>
-                    )}
-                    <span
-                      style={{ backgroundColor: "var(--accent)" }}
-                      className="opacity-0 group-hover:opacity-100 absolute bottom-0 left-1/2 -translate-x-1/2 w-[16px] h-[2px] rounded-t-[2px] kova-micro"
-                    />
+                    <div className="kova-tile-favicon w-full h-full flex items-center justify-center">
+                      <SiteIcon url={item.url} title={item.title} cachedFavicon={icon} size="tile" />
+                    </div>
                   </div>
                   <span className="text-[12px] text-[var(--text-tile-label)] group-hover:text-[var(--text-primary)] truncate w-full text-center kova-micro">
                     {item.title}
@@ -366,7 +416,6 @@ export const StartPage: React.FC = () => {
               );
             })}
 
-            {/* Dashed Add Tile */}
             <button
               type="button"
               onClick={() => {
@@ -375,38 +424,25 @@ export const StartPage: React.FC = () => {
                 setNewSiteUrl("");
                 setAddingSite((prev) => !prev);
               }}
-              className="group w-[72px] flex flex-col items-center gap-2 cursor-pointer"
+              className="group w-[88px] flex flex-col items-center gap-2 cursor-pointer"
             >
               <div className="w-[60px] h-[60px] rounded-[16px] border border-dashed border-white/[0.12] group-hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--text-muted)] group-hover:text-[var(--text-primary)] kova-micro group-hover:-translate-y-[2px]">
                 <Plus className="w-4 h-4" strokeWidth={1.6} />
               </div>
               <span className="text-[12px] text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] kova-micro">
-                Add
+                {t.start.addShortcut}
               </span>
             </button>
           </div>
         </div>
-
-        {/* Bottom Quiet Spec Footer */}
-        <div className="px-7 py-4 flex items-center justify-center">
-          <button
-            type="button"
-            onClick={() => openSettings("general")}
-            className="font-mono text-[10.5px] tracking-[0.05em] uppercase text-[#5c6270] hover:text-[var(--text-secondary)] kova-micro cursor-pointer"
-          >
-            KOVA SEARCH · {kovaSearchSkinEnabled ? "ACTIVE" : "CLASSIC"} · FAST YOUTUBE ·{" "}
-            {ytPrefs.enabled ? "ON" : "OFF"} · {ytPrefs.preferFastCodec ? "VP9/H.264" : "AUTO"} · V
-            {appVersion}
-          </button>
-        </div>
       </div>
 
-      {/* Favorite Tile Context Menu */}
+      {/* Tile Context Menu */}
       {tileMenu && (
         <div
           style={{
-            left: Math.min(tileMenu.x, window.innerWidth - 180),
-            top: Math.min(tileMenu.y, window.innerHeight - 130),
+            left: Math.min(tileMenu.x, window.innerWidth - 190),
+            top: Math.min(tileMenu.y, window.innerHeight - 135),
             boxShadow: "var(--shadow-popover)",
           }}
           onMouseDown={(e) => e.stopPropagation()}
@@ -415,39 +451,44 @@ export const StartPage: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              if (tileMenu.item.url) createTab(tileMenu.item.url);
+              createTab(tileMenu.tile.url);
               setTileMenu(null);
             }}
             className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            Open in New Tab
+            {t.common.openInNewTab}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingItem(tileMenu.item);
-              setNewSiteTitle(tileMenu.item.title);
-              setNewSiteUrl(tileMenu.item.url ?? "");
-              setAddingSite(true);
-              setTileMenu(null);
-            }}
-            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <Edit2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              deleteBookmark(tileMenu.item.id);
-              setTileMenu(null);
-            }}
-            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[12px] text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Remove
-          </button>
+          {tileMenu.tile.bookmark && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const bm = tileMenu.tile.bookmark!;
+                  setEditingItem(bm);
+                  setNewSiteTitle(bm.title);
+                  setNewSiteUrl(bm.url ?? "");
+                  setAddingSite(true);
+                  setTileMenu(null);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <Edit2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                {t.common.edit}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteBookmark(tileMenu.tile.bookmark!.id);
+                  setTileMenu(null);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-[12px] text-[var(--danger)] hover:bg-[var(--danger-soft)] cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {t.common.remove}
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

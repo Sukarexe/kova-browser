@@ -4,15 +4,16 @@ import { Columns2, Eye, FolderOpen, X } from "lucide-react";
 import { useKovaStore } from "./store/useKovaStore";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { Titlebar } from "./components/chrome/Titlebar";
+import { BookmarksBar } from "./components/chrome/BookmarksBar";
 import { VerticalSidebar } from "./components/chrome/VerticalSidebar";
 import { OverflowMenu } from "./components/chrome/OverflowMenu";
 import { StartPage } from "./components/startpage/StartPage";
-import { KovaAiPanel } from "./components/ai/KovaAiPanel";
-import { AiConfirmationModal } from "./components/ai/AiConfirmationModal";
 import { FindBar } from "./components/overlays/FindBar";
 import { ContextMenu } from "./components/overlays/ContextMenu";
+import { PageContextMenu } from "./components/overlays/PageContextMenu";
+import { QrCodeModal } from "./components/overlays/QrCodeModal";
+import { WelcomeWizard } from "./components/onboarding/WelcomeWizard";
 
-// Code-split heavy overlays so initial Start Page paints with minimal JS
 const ShieldPopover = lazy(() =>
   import("./components/overlays/ShieldPopover").then((m) => ({ default: m.ShieldPopover }))
 );
@@ -28,11 +29,6 @@ const NotesPopover = lazy(() =>
 const BookmarksHistoryModal = lazy(() =>
   import("./components/overlays/BookmarksHistoryModal").then((m) => ({
     default: m.BookmarksHistoryModal,
-  }))
-);
-const BraveMigratorModal = lazy(() =>
-  import("./components/overlays/BraveMigratorModal").then((m) => ({
-    default: m.BraveMigratorModal,
   }))
 );
 const SettingsModal = lazy(() =>
@@ -54,7 +50,7 @@ export function App() {
   const togglePrivacyBlur = useKovaStore((s) => s.togglePrivacyBlur);
   const layoutMode = useKovaStore((s) => s.layoutMode);
   const sidebarCollapsed = useKovaStore((s) => s.sidebarCollapsed);
-  const aiPanelOpen = useKovaStore((s) => s.aiPanelOpen);
+  const bookmarksBarVisible = useKovaStore((s) => s.bookmarksBarVisible);
   const findBarOpen = useKovaStore((s) => s.findBarOpen);
   const toastMessage = useKovaStore((s) => s.toastMessage);
   const screenshotPreview = useKovaStore((s) => s.screenshotPreview);
@@ -66,11 +62,12 @@ export function App() {
   const notesOpen = useKovaStore((s) => s.notesOpen);
   const overflowOpen = useKovaStore((s) => s.overflowOpen);
   const commandPaletteOpen = useKovaStore((s) => s.commandPaletteOpen);
-  const migratorOpen = useKovaStore((s) => s.migratorOpen);
   const bookmarksOpen = useKovaStore((s) => s.bookmarksOpen);
   const historyOpen = useKovaStore((s) => s.historyOpen);
   const tabContextMenu = useKovaStore((s) => s.tabContextMenu);
-  const pendingAiConfirmation = useKovaStore((s) => s.pendingAiConfirmation);
+  const pageContextMenu = useKovaStore((s) => s.pageContextMenu);
+  const qrModalUrl = useKovaStore((s) => s.qrModalUrl);
+  const onboardingOpen = useKovaStore((s) => s.onboardingOpen);
   const omniboxDropdownOpen = useKovaStore((s) => s.omniboxDropdownOpen);
 
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -83,11 +80,12 @@ export function App() {
     notesOpen ||
     overflowOpen ||
     commandPaletteOpen ||
-    migratorOpen ||
     bookmarksOpen ||
     historyOpen ||
+    onboardingOpen ||
     Boolean(tabContextMenu) ||
-    Boolean(pendingAiConfirmation) ||
+    Boolean(pageContextMenu) ||
+    Boolean(qrModalUrl) ||
     omniboxDropdownOpen ||
     draggingSplit;
 
@@ -114,7 +112,6 @@ export function App() {
 
   const isStartPage = !activeTab || activeTab.url === "kova://start";
 
-  // Iron Law #4: RequestAnimationFrame-throttled ResizeObserver syncing strict Logical bounds
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -152,12 +149,11 @@ export function App() {
     privacyBlur,
     layoutMode,
     sidebarCollapsed,
-    aiPanelOpen,
+    bookmarksBarVisible,
     findBarOpen,
     splitView,
   ]);
 
-  // Split-Screen drag handler (declarative draggingSplit drives set_overlay_visible)
   const handleStartSplitDrag = (e: React.MouseEvent) => {
     e.preventDefault();
     setDraggingSplit(true);
@@ -184,7 +180,7 @@ export function App() {
   if (!initialized) {
     return (
       <div className="w-full h-full bg-[var(--bg-chrome)] flex items-center justify-center text-[13px] text-[var(--text-secondary)]">
-        Starting Kova...
+        Starting Kova…
       </div>
     );
   }
@@ -194,18 +190,24 @@ export function App() {
 
   return (
     <div className="relative w-full h-full flex flex-col overflow-hidden bg-[var(--bg-chrome)] text-[var(--text-primary)]">
-      {/* Top Chrome (Hidden only during HTML5 video/game Fullscreen) */}
       {!isHtmlFullscreen && (
         <>
           <Titlebar />
+          <BookmarksBar />
           <FindBar />
           {splitView && (
             <div className="h-[28px] px-3 flex items-center justify-between bg-[var(--bg-chrome)] border-b border-[var(--border-hairline)] text-[11.5px] shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Columns2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                 <span className="text-[var(--text-secondary)] truncate">
-                  Split View: <strong className="text-[var(--text-primary)]">{leftSplitTab?.title || "Left"}</strong>{" "}
-                  | <strong className="text-[var(--text-primary)]">{rightSplitTab?.title || "Right"}</strong>
+                  Split View:{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {leftSplitTab?.title || "Left"}
+                  </strong>{" "}
+                  |{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {rightSplitTab?.title || "Right"}
+                  </strong>
                 </span>
               </div>
               <button
@@ -221,11 +223,9 @@ export function App() {
         </>
       )}
 
-      {/* Main Middle Container */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
         {!isHtmlFullscreen && <VerticalSidebar />}
 
-        {/* Webpage Viewport Host */}
         <div
           ref={viewportRef}
           id="viewport-host"
@@ -234,10 +234,10 @@ export function App() {
             if (
               !s.settingsOpen &&
               !s.commandPaletteOpen &&
-              !s.migratorOpen &&
               !s.bookmarksOpen &&
               !s.historyOpen &&
-              !s.pendingAiConfirmation
+              !s.onboardingOpen &&
+              !s.qrModalUrl
             ) {
               s.closeAllPopovers();
             }
@@ -257,33 +257,30 @@ export function App() {
 
           {draggingSplit && <div className="fixed inset-0 z-[1200] cursor-col-resize" />}
 
-          {/* Privacy Blur Curtain */}
           {privacyBlur && (
             <div className="absolute inset-0 z-[800] bg-[var(--bg-chrome)]/95 flex flex-col items-center justify-center gap-3 p-6 text-center">
               <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] flex items-center justify-center">
                 <Eye className="w-6 h-6 text-[var(--accent)]" />
               </div>
               <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
-                Privacy Screen Active
+                Open Pages Hidden
               </h2>
               <p className="text-[12.5px] text-[var(--text-secondary)] max-w-xs">
-                Open webpages are concealed. Press Ctrl+Shift+B or click below to resume viewing.
+                Click below to show your open webpages again.
               </p>
               <button
                 type="button"
                 onClick={() => togglePrivacyBlur(false)}
-                className="h-9 px-4 rounded-xl bg-[var(--accent)] text-white text-[12.5px] font-medium cursor-pointer"
+                style={{ backgroundColor: "var(--accent)", color: "var(--accent-ink)" }}
+                className="h-9 px-4 rounded-xl text-[12.5px] font-semibold cursor-pointer"
               >
-                Reveal Webpages
+                Show Open Pages
               </button>
             </div>
           )}
         </div>
-
-        {!isHtmlFullscreen && <KovaAiPanel />}
       </div>
 
-      {/* Anchored Popovers & Lazy-Loaded Global Modals */}
       <OverflowMenu />
       <Suspense fallback={null}>
         {shieldOpen && <ShieldPopover />}
@@ -291,13 +288,13 @@ export function App() {
         {notesOpen && <NotesPopover />}
         {commandPaletteOpen && <CommandPalette />}
         {(bookmarksOpen || historyOpen) && <BookmarksHistoryModal />}
-        {migratorOpen && <BraveMigratorModal />}
         {settingsOpen && <SettingsModal />}
       </Suspense>
       <ContextMenu />
-      <AiConfirmationModal />
+      <PageContextMenu />
+      <QrCodeModal />
+      <WelcomeWizard />
 
-      {/* Screenshot Preview Toast */}
       {screenshotPreview && (
         <div
           style={{ boxShadow: "var(--shadow-popover)" }}
@@ -333,7 +330,6 @@ export function App() {
         </div>
       )}
 
-      {/* Toast Notification */}
       {toastMessage && (
         <div
           style={{ boxShadow: "var(--shadow-popover)" }}

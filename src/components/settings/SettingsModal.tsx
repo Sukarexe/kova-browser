@@ -16,16 +16,18 @@ import {
   Puzzle,
   RefreshCw,
   Shield,
-  Sparkles,
   Trash2,
   X,
   Zap,
 } from "lucide-react";
 import { SEARCH_ENGINES, useKovaStore, type SettingsTabId } from "../../store/useKovaStore";
+import { useT } from "../../i18n/translations";
 import type {
   AgentBridgeStatus,
   AgentBridgeTestResult,
+  BrowserImportResult,
   DefaultBrowserStatus,
+  DetectedBrowserProfile,
   KovaFinish,
   LayoutMode,
   SearchEngineId,
@@ -35,12 +37,11 @@ import type {
 
 const TABS: { id: SettingsTabId; label: string; icon: React.ReactNode }[] = [
   { id: "general", label: "General", icon: <Globe className="w-4 h-4" /> },
-  { id: "appearance", label: "Appearance", icon: <Palette className="w-4 h-4" /> },
-  { id: "shield", label: "Kova Shield", icon: <Shield className="w-4 h-4" /> },
-  { id: "ai", label: "Kova AI", icon: <Sparkles className="w-4 h-4" /> },
+  { id: "appearance", label: "Look & Language", icon: <Palette className="w-4 h-4" /> },
+  { id: "shield", label: "Ad Blocker", icon: <Shield className="w-4 h-4" /> },
   { id: "extensions", label: "Extensions", icon: <Puzzle className="w-4 h-4" /> },
-  { id: "migrator", label: "Brave Import", icon: <Import className="w-4 h-4" /> },
-  { id: "bridges", label: "Agent Bridges", icon: <Cable className="w-4 h-4" /> },
+  { id: "import", label: "Import Data", icon: <Import className="w-4 h-4" /> },
+  { id: "bridges", label: "Developer Tools", icon: <Cable className="w-4 h-4" /> },
 ];
 
 export const SettingsModal: React.FC = () => {
@@ -69,6 +70,13 @@ export const SettingsModal: React.FC = () => {
   const ytPrefs = useKovaStore((s) => s.ytPrefs);
   const setYtPrefs = useKovaStore((s) => s.setYtPrefs);
   const clearFaviconCache = useKovaStore((s) => s.clearFaviconCache);
+  const uiLanguage = useKovaStore((s) => s.uiLanguage);
+  const setUiLanguage = useKovaStore((s) => s.setUiLanguage);
+  const setOnboardingOpen = useKovaStore((s) => s.setOnboardingOpen);
+  const refreshBookmarks = useKovaStore((s) => s.refreshBookmarks);
+  const refreshTopSites = useKovaStore((s) => s.refreshTopSites);
+  const setBookmarksBarVisible = useKovaStore((s) => s.setBookmarksBarVisible);
+  const t = useT();
 
   const perfStats = useKovaStore((s) => s.perfStats);
   const refreshPerfStats = useKovaStore((s) => s.refreshPerfStats);
@@ -82,14 +90,10 @@ export const SettingsModal: React.FC = () => {
   const removeShieldRule = useKovaStore((s) => s.removeShieldRule);
   const syncShieldLists = useKovaStore((s) => s.syncShieldLists);
 
-  const aiConfig = useKovaStore((s) => s.aiConfig);
-  const refreshAiConfig = useKovaStore((s) => s.refreshAiConfig);
-
   const extensions = useKovaStore((s) => s.extensions);
   const userscripts = useKovaStore((s) => s.userscripts);
   const refreshExtensions = useKovaStore((s) => s.refreshExtensions);
   const refreshUserscripts = useKovaStore((s) => s.refreshUserscripts);
-  const setMigratorOpen = useKovaStore((s) => s.setMigratorOpen);
   const showToast = useKovaStore((s) => s.showToast);
 
   // Local sub-tab states
@@ -97,15 +101,12 @@ export const SettingsModal: React.FC = () => {
   const [newRule, setNewRule] = useState("");
   const [syncingShield, setSyncingShield] = useState(false);
 
-  // AI tab states
-  const [apiKeyInput, setApiKeyInput] = useState("");
-  const [modelInput, setModelInput] = useState(aiConfig.model);
-  const [wakeInput, setWakeInput] = useState(aiConfig.wakeWord);
-  const [ttsEnabled, setTtsEnabled] = useState(aiConfig.ttsEnabled);
-  const [ttsSpeed, setTtsSpeed] = useState(aiConfig.ttsSpeed);
-  const [ttsVoice, setTtsVoice] = useState(aiConfig.ttsVoice);
-  const [aiTestMsg, setAiTestMsg] = useState<string>("");
-  const [testingKey, setTestingKey] = useState(false);
+  // Multi-browser safe importer state
+  const [detectedBrowsers, setDetectedBrowsers] = useState<DetectedBrowserProfile[]>([]);
+  const [importBm, setImportBm] = useState(true);
+  const [importHist, setImportHist] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [importResults, setImportResults] = useState<string[]>([]);
 
   // Userscript editor
   const [usName, setUsName] = useState("");
@@ -123,6 +124,9 @@ export const SettingsModal: React.FC = () => {
     refreshPerfStats();
     refreshExtensions();
     refreshUserscripts();
+    invoke<DetectedBrowserProfile[]>("discover_installed_browsers")
+      .then(setDetectedBrowsers)
+      .catch(() => setDetectedBrowsers([]));
     invoke<DefaultBrowserStatus>("check_default_browser")
       .then(setDefaultBrowser)
       .catch(() => {});
@@ -133,20 +137,9 @@ export const SettingsModal: React.FC = () => {
         setMcpPort(b.mcpPort);
       })
       .catch(() => {});
-    setModelInput(aiConfig.model);
-    setWakeInput(aiConfig.wakeWord);
-    setTtsEnabled(aiConfig.ttsEnabled);
-    setTtsSpeed(aiConfig.ttsSpeed);
-    setTtsVoice(aiConfig.ttsVoice);
-    setAiTestMsg("");
-  }, [open, aiConfig.model, aiConfig.wakeWord]);
+  }, [open]);
 
   if (!open) return null;
-
-  const voices =
-    typeof window !== "undefined" && "speechSynthesis" in window
-      ? window.speechSynthesis.getVoices()
-      : [];
 
   return (
     <div
@@ -245,7 +238,7 @@ export const SettingsModal: React.FC = () => {
                           showToast(String(err), "error");
                         }
                       }}
-                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer"
+                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[12px] font-semibold cursor-pointer"
                     >
                       Make Kova Default Browser
                     </button>
@@ -419,6 +412,36 @@ export const SettingsModal: React.FC = () => {
               <>
                 <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
                   <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                    {t.settings.language}
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        { id: "en", title: "English", desc: "Left to Right (LTR)" },
+                        { id: "ar", title: "العربية", desc: "من اليمين لليسار (RTL)" },
+                      ] as const
+                    ).map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => setUiLanguage(l.id)}
+                        className={`p-3 rounded-xl border text-start cursor-pointer ${
+                          uiLanguage === l.id
+                            ? "bg-[var(--accent-soft)] border-[var(--accent)]"
+                            : "bg-[var(--bg-surface)] border-[var(--border-hairline)]"
+                        }`}
+                      >
+                        <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                          {l.title}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)]">{l.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
+                  <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                     Hardware Finish
                   </h3>
                   <div className="grid grid-cols-3 gap-2.5">
@@ -575,10 +598,10 @@ export const SettingsModal: React.FC = () => {
                 <div className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] flex items-center justify-between">
                   <div>
                     <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                      Kova Shield Engine ({shield.ruleCount} Active Rules)
+                      Ad Blocker ({shield.ruleCount} rules active)
                     </div>
                     <div className="text-[12px] text-[var(--text-secondary)]">
-                      Total blocked: {shield.totalBlocked.toLocaleString()} · Sub-5µs Reverse-Domain Trie + YouTube Root Stripper
+                      Total blocked: {shield.totalBlocked.toLocaleString()} · Blocks ads, trackers &amp; YouTube ad prompts automatically
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -599,7 +622,7 @@ export const SettingsModal: React.FC = () => {
                       className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${syncingShield ? "animate-spin" : ""}`} />
-                      Sync Lists
+                      {syncingShield ? t.adblock.updating : t.settings.updateFilters}
                     </button>
                     <button
                       type="button"
@@ -647,7 +670,7 @@ export const SettingsModal: React.FC = () => {
                     />
                     <button
                       type="submit"
-                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium cursor-pointer"
+                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-semibold cursor-pointer"
                     >
                       Add Rule
                     </button>
@@ -700,161 +723,6 @@ export const SettingsModal: React.FC = () => {
               </div>
             )}
 
-            {/* KOVA AI TAB */}
-            {activeTab === "ai" && (
-              <div className="space-y-4">
-                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                      Google Gemini API Key (Win32 DPAPI Encrypted)
-                    </h3>
-                    {aiConfig.hasApiKey && (
-                      <span className="text-[11px] font-mono text-[var(--shield-green)]">
-                        Stored: {aiConfig.apiKeyHint}
-                      </span>
-                    )}
-                  </div>
-
-                  <input
-                    type="password"
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder={
-                      aiConfig.hasApiKey
-                        ? "Enter new Gemini API key to replace existing key"
-                        : "Paste Gemini API key (AIza...)"
-                    }
-                    className="w-full h-9 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12.5px] font-mono text-[var(--text-primary)] outline-none"
-                  />
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-[11px] text-[var(--text-secondary)] block mb-1">
-                        Model Name
-                      </label>
-                      <input
-                        type="text"
-                        value={modelInput}
-                        onChange={(e) => setModelInput(e.target.value)}
-                        list="kova-gemini-models"
-                        className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] font-mono text-[var(--text-primary)] outline-none"
-                      />
-                      <datalist id="kova-gemini-models">
-                        <option value="gemini-2.5-flash" />
-                        <option value="gemini-2.5-pro" />
-                      </datalist>
-                    </div>
-
-                    <div>
-                      <label className="text-[11px] text-[var(--text-secondary)] block mb-1">
-                        Assistant / Wake Name
-                      </label>
-                      <input
-                        type="text"
-                        value={wakeInput}
-                        onChange={(e) => setWakeInput(e.target.value)}
-                        className="w-full h-8 px-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-4 pt-1 text-[12px]">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={ttsEnabled}
-                        onChange={(e) => setTtsEnabled(e.target.checked)}
-                      />
-                      Speak replies (TTS)
-                    </label>
-
-                    <label className="flex items-center gap-2">
-                      Speed:
-                      <input
-                        type="range"
-                        min="0.75"
-                        max="1.5"
-                        step="0.05"
-                        value={ttsSpeed}
-                        onChange={(e) => setTtsSpeed(parseFloat(e.target.value))}
-                      />
-                      <span className="font-mono">{ttsSpeed.toFixed(2)}x</span>
-                    </label>
-
-                    {voices.length > 0 && (
-                      <select
-                        value={ttsVoice}
-                        onChange={(e) => setTtsVoice(e.target.value)}
-                        className="h-8 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] max-w-[200px]"
-                      >
-                        <option value="">Auto Arabic/English Voice</option>
-                        {voices.map((v) => (
-                          <option key={v.name} value={v.name}>
-                            {v.name} ({v.lang})
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await invoke("save_ai_config", {
-                            apiKey: apiKeyInput.trim() || null,
-                            model: modelInput.trim() || "gemini-2.5-flash",
-                            wakeWord: wakeInput.trim() || "Jarvis",
-                            ttsEnabled,
-                            ttsSpeed,
-                            ttsVoice,
-                          });
-                          setApiKeyInput("");
-                          await refreshAiConfig();
-                          showToast("Kova AI settings saved cleanly", "success");
-                        } catch (err) {
-                          showToast(String(err), "error");
-                        }
-                      }}
-                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer"
-                    >
-                      Save AI Config
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={testingKey}
-                      onClick={async () => {
-                        setTestingKey(true);
-                        setAiTestMsg("");
-                        try {
-                          const msg = await invoke<string>("test_gemini_key", {
-                            apiKey: apiKeyInput.trim(),
-                            model: modelInput.trim() || "gemini-2.5-flash",
-                          });
-                          setAiTestMsg(msg);
-                        } catch (err) {
-                          setAiTestMsg(String(err));
-                        } finally {
-                          setTestingKey(false);
-                        }
-                      }}
-                      className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] cursor-pointer"
-                    >
-                      {testingKey ? "Testing..." : "Test Gemini Connection"}
-                    </button>
-                  </div>
-
-                  {aiTestMsg && (
-                    <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] font-mono text-[var(--text-primary)]">
-                      {aiTestMsg}
-                    </div>
-                  )}
-                </section>
-              </div>
-            )}
-
             {/* EXTENSIONS & USERSCRIPTS TAB */}
             {activeTab === "extensions" && (
               <div className="space-y-5">
@@ -883,7 +751,7 @@ export const SettingsModal: React.FC = () => {
                           showToast(String(err), "error");
                         }
                       }}
-                      className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       Load Unpacked Folder
@@ -985,7 +853,7 @@ export const SettingsModal: React.FC = () => {
                     />
                     <button
                       type="submit"
-                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium cursor-pointer"
+                      className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-semibold cursor-pointer"
                     >
                       Save Userscript
                     </button>
@@ -1038,27 +906,118 @@ export const SettingsModal: React.FC = () => {
               </div>
             )}
 
-            {/* BRAVE IMPORT TAB */}
-            {activeTab === "migrator" && (
-              <div className="p-5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <Import className="w-5 h-5 text-[#f97316]" />
-                  <div>
-                    <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                      Import Everything from Brave Browser
-                    </h3>
-                    <p className="text-[12px] text-[var(--text-secondary)]">
-                      Migrate bookmarks, history, last open tabs (sleeping), passwords CSV, and session cookies.
-                    </p>
+            {/* MULTI-BROWSER SAFE IMPORT TAB */}
+            {activeTab === "import" && (
+              <div className="space-y-4">
+                <div className="p-5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <Import className="w-5 h-5 text-[var(--accent)] shrink-0" />
+                      <div>
+                        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                          {t.wizard.step2Title}
+                        </h3>
+                        <p className="text-[12px] text-[var(--text-secondary)]">
+                          {t.wizard.step2Desc}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOnboardingOpen(true)}
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] shrink-0 cursor-pointer"
+                    >
+                      {t.settings.openWizard}
+                    </button>
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-4 text-[12.5px]">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importBm}
+                        onChange={(e) => setImportBm(e.target.checked)}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>{t.wizard.importBookmarks}</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importHist}
+                        onChange={(e) => setImportHist(e.target.checked)}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span>{t.wizard.importHistory}</span>
+                    </label>
+                  </div>
+
+                  {detectedBrowsers.length === 0 ? (
+                    <div className="text-[12.5px] text-[var(--text-muted)]">
+                      {t.wizard.noBrowsers}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {detectedBrowsers.map((prof) => (
+                        <div
+                          key={prof.id}
+                          className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                              {prof.browser} · {prof.profileName}
+                            </div>
+                            <div className="text-[11px] text-[var(--text-muted)]">
+                              {prof.bookmarkCount} bookmarks
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={importing || (!importBm && !importHist)}
+                            onClick={async () => {
+                              setImporting(true);
+                              try {
+                                const res = await invoke<BrowserImportResult>(
+                                  "import_browser_data",
+                                  {
+                                    profilePath: prof.path,
+                                    browser: prof.browser,
+                                    importBookmarks: importBm,
+                                    importHistory: importHist,
+                                  }
+                                );
+                                await Promise.all([refreshBookmarks(), refreshTopSites()]);
+                                if (res.bookmarksImported > 0) {
+                                  await setBookmarksBarVisible(true);
+                                }
+                                setImportResults((prev) => [res.message, ...prev]);
+                                showToast(res.message, "success");
+                              } catch (err) {
+                                showToast(String(err), "error");
+                              } finally {
+                                setImporting(false);
+                              }
+                            }}
+                            style={{ backgroundColor: "var(--accent)", color: "var(--accent-ink)" }}
+                            className="h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+                          >
+                            {importing ? t.wizard.importing : "Import"}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {importResults.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      {importResults.map((msg, i) => (
+                        <div key={i} className="text-[12px] text-[var(--status-ok)]">
+                          ✓ {msg}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMigratorOpen(true)}
-                  className="h-9 px-4 rounded-xl bg-[#f97316] hover:opacity-90 text-white text-[12.5px] font-medium cursor-pointer"
-                >
-                  Launch Brave Migrator Wizard
-                </button>
               </div>
             )}
 
@@ -1139,7 +1098,7 @@ export const SettingsModal: React.FC = () => {
                           showToast(String(err), "error");
                         }
                       }}
-                      className="h-8 px-3 rounded-lg bg-[var(--accent)] text-white text-[12px] font-medium cursor-pointer"
+                      className="h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-[12px] font-semibold cursor-pointer"
                     >
                       Auto-Link Codex
                     </button>

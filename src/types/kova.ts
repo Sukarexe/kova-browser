@@ -4,6 +4,7 @@ export type SurfaceMode = "solid" | "glass";
 export type SearchEngineId = "google" | "youtube" | "github" | "duckduckgo";
 export type PerformanceMode = "ultra_low_ram" | "balanced" | "max_speed";
 export type KovaFinish = "sky" | "titanium" | "sage";
+export type UiLanguage = "en" | "ar";
 
 export interface YouTubeFastPrefs {
   enabled: boolean;
@@ -149,10 +150,34 @@ export interface ShieldStatsTick {
   tabCounts: Record<string, number>;
 }
 
-export interface SelectionActionPayload {
+export interface PageContextMenuPayload {
   tabId: string;
-  action: string;
-  text: string;
+  x: number;
+  y: number;
+  kind: string;
+  isEditable: boolean;
+  linkUri: string | null;
+  sourceUri: string | null;
+  selectionText: string | null;
+  pageUri: string;
+}
+
+export interface DetectedBrowserProfile {
+  id: string;
+  browser: string;
+  profileName: string;
+  path: string;
+  hasBookmarks: boolean;
+  hasHistory: boolean;
+  bookmarkCount: number;
+}
+
+export interface BrowserImportResult {
+  browser: string;
+  bookmarksImported: number;
+  historyImported: number;
+  topSitesImported: number;
+  message: string;
 }
 
 export interface PerformanceStats {
@@ -193,51 +218,6 @@ export interface AgentBridgeTestResult {
   message: string;
 }
 
-export interface AiConfig {
-  hasApiKey: boolean;
-  apiKeyHint: string;
-  model: string;
-  wakeWord: string;
-  ttsEnabled: boolean;
-  ttsSpeed: number;
-  ttsVoice: string;
-}
-
-export interface AiChatHistoryEntry {
-  role: string;
-  text: string;
-}
-
-export interface AiTurnRequest {
-  text: string | null;
-  audioBase64: string | null;
-  audioMime: string | null;
-  history: AiChatHistoryEntry[];
-}
-
-export interface AiTurnResponse {
-  reply: string;
-  transcript: string | null;
-  toolsUsed: string[];
-}
-
-export interface AiConfirmationPayload {
-  actionId: string;
-  toolName: string;
-  riskReason: string;
-  summary: string;
-}
-
-export interface YouTubeContext {
-  isYoutube: boolean;
-  title: string;
-  channel: string;
-  currentTimeSec: number;
-  durationSec: number;
-  chapters: [string, number][];
-  transcriptExcerpt: string;
-}
-
 export interface SplitViewState {
   leftTabId: string;
   rightTabId: string;
@@ -274,59 +254,3 @@ export interface TabHistoryEntry {
   url: string;
   title: string;
 }
-
-export interface BraveProfileInfo {
-  channel: string;
-  userDataDir: string;
-  profileDirName: string;
-  displayName: string;
-  bookmarkCount: number;
-  historySizeKb: number;
-}
-
-export interface BraveDiscoveryResult {
-  braveRunning: boolean;
-  profiles: BraveProfileInfo[];
-}
-
-export interface BraveMigrationReport {
-  profilesMigrated: number;
-  bookmarksImported: number;
-  historyImported: number;
-  warnings: string[];
-}
-
-export interface PasswordCsvImportResult {
-  importedCount: number;
-  deletedSourceFile: boolean;
-}
-
-export interface CookieImportResult {
-  importedCount: number;
-  skippedCount: number;
-}
-
-export interface CredentialItem {
-  id: string;
-  name: string;
-  url: string;
-  username: string;
-  note: string | null;
-  createdAt: number;
-}
-
-export interface AiChatMessage {
-  id: string;
-  role: "user" | "assistant" | "system";
-  text: string;
-  tools?: string[];
-  timestamp: number;
-}
-
-export type VoiceFsmState =
-  | "IDLE"
-  | "LISTENING"
-  | "PROCESSING"
-  | "AWAITING_CONFIRMATION"
-  | "SPEAKING"
-  | "ERROR";

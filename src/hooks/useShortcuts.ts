@@ -15,23 +15,16 @@ export function useShortcuts() {
           if (
             !s.settingsOpen &&
             !s.commandPaletteOpen &&
-            !s.migratorOpen &&
             !s.bookmarksOpen &&
             !s.historyOpen &&
-            !s.pendingAiConfirmation
+            !s.onboardingOpen &&
+            !s.qrModalUrl
           ) {
             invoke("set_overlay_visible", { visible: false }).catch(() => {});
           }
           return;
         }
         s.closeAllPopovers();
-        return;
-      }
-
-      if (e.altKey && e.code === "Space") {
-        e.preventDefault();
-        s.setAiPanelOpen(true);
-        s.toggleVoiceTurn();
         return;
       }
 
@@ -80,15 +73,12 @@ export function useShortcuts() {
         } else if (key === "r") {
           e.preventDefault();
           s.toggleReaderMode();
-        } else if (key === "a") {
-          e.preventDefault();
-          s.setAiPanelOpen(!s.aiPanelOpen);
         } else if (key === "s") {
           e.preventDefault();
           s.toggleSplitView();
         } else if (key === "b") {
           e.preventDefault();
-          s.togglePrivacyBlur();
+          s.setBookmarksBarVisible(!s.bookmarksBarVisible);
         } else if (key === "i") {
           e.preventDefault();
           s.openDevTools();
@@ -135,6 +125,16 @@ export function useShortcuts() {
       } else if (key === "h") {
         e.preventDefault();
         s.setHistoryOpen(!s.historyOpen);
+      } else if (key === "p") {
+        e.preventDefault();
+        if (s.activeTabId) {
+          invoke("page_edit_action", { tabId: s.activeTabId, action: "print" }).catch(() => {});
+        }
+      } else if (key === "u") {
+        e.preventDefault();
+        if (s.activeTabId) {
+          invoke("view_page_source", { tabId: s.activeTabId }).catch(() => {});
+        }
       } else if (e.key === ",") {
         e.preventDefault();
         s.openSettings("general");

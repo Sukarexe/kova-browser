@@ -210,67 +210,16 @@ pub struct AgentBridgeTestResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AiConfig {
-    pub has_api_key: bool,
-    pub api_key_hint: String,
-    pub model: String,
-    pub wake_word: String,
-    pub tts_enabled: bool,
-    pub tts_speed: f64,
-    pub tts_voice: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiChatHistoryEntry {
-    pub role: String,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiTurnRequest {
-    pub text: Option<String>,
-    pub audio_base64: Option<String>,
-    pub audio_mime: Option<String>,
-    pub history: Vec<AiChatHistoryEntry>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiTurnResponse {
-    pub reply: String,
-    pub transcript: Option<String>,
-    pub tools_used: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiConfirmationPayload {
-    pub action_id: String,
-    pub tool_name: String,
-    pub risk_reason: String,
-    pub summary: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SelectionActionPayload {
+pub struct PageContextMenuPayload {
     pub tab_id: String,
-    pub action: String,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct YouTubeContext {
-    pub is_youtube: bool,
-    pub title: String,
-    pub channel: String,
-    pub current_time_sec: u64,
-    pub duration_sec: u64,
-    pub chapters: Vec<(String, u64)>,
-    pub transcript_excerpt: String,
+    pub x: f64,
+    pub y: f64,
+    pub kind: String,
+    pub is_editable: bool,
+    pub link_uri: Option<String>,
+    pub source_uri: Option<String>,
+    pub selection_text: Option<String>,
+    pub page_uri: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -286,7 +235,7 @@ pub struct SplitViewState {
 pub struct ChromeLayout {
     pub layout_mode: String,
     pub sidebar_collapsed: bool,
-    pub ai_panel_open: bool,
+    pub bookmarks_bar_visible: bool,
     pub find_bar_open: bool,
     pub split_view_open: bool,
 }
@@ -296,7 +245,7 @@ impl Default for ChromeLayout {
         Self {
             layout_mode: "separate".to_string(),
             sidebar_collapsed: false,
-            ai_panel_open: false,
+            bookmarks_bar_visible: false,
             find_bar_open: false,
             split_view_open: false,
         }
@@ -362,67 +311,6 @@ pub struct QuickNote {
 pub struct TabHistoryEntry {
     pub url: String,
     pub title: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BraveProfileInfo {
-    pub channel: String,
-    pub user_data_dir: String,
-    pub profile_dir_name: String,
-    pub display_name: String,
-    pub bookmark_count: usize,
-    pub history_size_kb: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BraveDiscoveryResult {
-    pub brave_running: bool,
-    pub profiles: Vec<BraveProfileInfo>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BraveMigrationOptions {
-    pub user_data_dir: String,
-    pub profile_dir_names: Vec<String>,
-    pub import_bookmarks: bool,
-    pub import_history: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BraveMigrationReport {
-    pub profiles_migrated: usize,
-    pub bookmarks_imported: usize,
-    pub history_imported: usize,
-    pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PasswordCsvImportResult {
-    pub imported_count: usize,
-    pub deleted_source_file: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CookieImportResult {
-    pub imported_count: usize,
-    pub skipped_count: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CredentialItem {
-    pub id: String,
-    pub name: String,
-    pub url: String,
-    pub username: String,
-    pub note: Option<String>,
-    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

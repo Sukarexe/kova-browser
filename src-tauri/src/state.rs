@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::db::{spawn_db_writer, Database, DbWriteOp};
-use crate::kova_shield::KovaShield;
+use crate::kova_shield::{resolve_shield_cache_dir, KovaShield};
 use crate::models::{
     AgentBridgeStatus, ChromeLayout, DownloadItem, ExtensionItem, TabHistoryEntry, TabRecord,
     UserscriptItem, ViewportBounds, YouTubeFastPrefs,
@@ -73,7 +73,6 @@ pub struct AppState {
     pub live_download_ops: Arc<Mutex<HashMap<String, LiveDownloadOp>>>,
     pub agent_bridge_token: Arc<Mutex<String>>,
     pub agent_bridge_status: Arc<Mutex<AgentBridgeStatus>>,
-    pub pending_ai_confirmations: Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>,
 }
 
 impl AppState {
@@ -87,7 +86,7 @@ impl AppState {
             .unwrap_or(true);
         let whitelist = db.get_shield_whitelist()?;
         let custom_rules = db.get_shield_custom_rules()?;
-        let shield_cache = app_data_dir.join("shield");
+        let shield_cache = resolve_shield_cache_dir(&app_data_dir);
         let shield = Arc::new(KovaShield::build(
             &shield_cache,
             shield_enabled,
@@ -151,6 +150,11 @@ impl AppState {
         let layout_mode = db
             .get_setting("layoutMode")?
             .unwrap_or_else(|| "separate".to_string());
+
+        let bookmarks_bar_visible = db
+            .get_setting("bookmarksBarVisible")?
+            .map(|v| v == "true")
+            .unwrap_or(false);
 
         let active_ws = db
             .get_workspaces()?
@@ -275,7 +279,7 @@ impl AppState {
             chrome_layout: Arc::new(Mutex::new(ChromeLayout {
                 layout_mode,
                 sidebar_collapsed: false,
-                ai_panel_open: false,
+                bookmarks_bar_visible,
                 find_bar_open: false,
                 split_view_open: false,
             })),
@@ -294,7 +298,6 @@ impl AppState {
             live_download_ops: Arc::new(Mutex::new(HashMap::new())),
             agent_bridge_token: Arc::new(Mutex::new(String::new())),
             agent_bridge_status: Arc::new(Mutex::new(initial_bridge_status)),
-            pending_ai_confirmations: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -343,17 +346,23 @@ impl AppState {
             return 0.0;
         }
         let layout = self.chrome_layout.lock().ok();
-        let (mode, find_open, split_open) = match layout {
-            Some(ref l) => (l.layout_mode.as_str(), l.find_bar_open, l.split_view_open),
-            None => ("separate", false, false),
+        let (mode, bm_open, find_open, split_open) = match layout {
+            Some(ref l) => (
+                l.layout_mode.as_str(),
+                l.bookmarks_bar_visible,
+                l.find_bar_open,
+                l.split_view_open,
+            ),
+            None => ("separate", false, false, false),
         };
         let base = match mode {
             "compact" | "vertical" => 38.0,
             _ => 78.0,
         };
+        let bm_h = if bm_open { 30.0 } else { 0.0 };
         let find_h = if find_open { 36.0 } else { 0.0 };
         let split_h = if split_open { 28.0 } else { 0.0 };
-        base + find_h + split_h
+        base + bm_h + find_h + split_h
     }
 
     pub fn tab_counter(&self, tab_id: &str) -> Arc<AtomicU64> {
@@ -406,7 +415,7 @@ impl AppState {
             (en, wl, custom)
         };
         let next = Arc::new(KovaShield::build(
-            &self.app_data_dir.join("shield"),
+            &resolve_shield_cache_dir(&self.app_data_dir),
             enabled,
             whitelist,
             custom_rules,

@@ -6,7 +6,7 @@
     <title>Kova Browser — Machined, quiet, and fast.</title>
     <meta
       name="description"
-      content="Open-source desktop browser for Windows built with Rust, Tauri v2, and WebView2. Kova Search, Fast YouTube Startup, O(1) Kova Shield, and Smart Tab Sleep."
+      content="Open-source desktop browser for Windows built with Rust, Tauri v2, and WebView2. Stealth YouTube Ad-Blocker, 1-Click Browser Import, Brave-Style Context Menu, and Arabic/English UI."
     />
 
     <!-- Discord / Social Embed Card -->
@@ -67,7 +67,7 @@
             <path d="M33.5 32L48.5 16H42L27.5 31.4L33.5 32Z" fill="#38bdf8" />
           </svg>
           <span class="brand-wordmark">Kova</span>
-          <span class="version-pill" data-version>v2.0.5</span>
+          <span class="version-pill" data-version>v2.1.0</span>
         </a>
 
         <nav class="nav-links" aria-label="Primary navigation">
@@ -186,7 +186,7 @@
             </div>
 
             <div class="hero-meta-note">
-              <span id="hero-release-date">v2.0.5</span>
+              <span id="hero-release-date">v2.1.0</span>
               <span class="meta-sep">·</span>
               <span data-i18n="hero.metaRecommended">Recommended (.msi fewer AV false positives)</span>
               <span class="meta-sep">·</span>
@@ -293,7 +293,7 @@
                   <div class="mock-start-top">
                     <span class="mock-inst-pill">
                       <span class="mock-shield-dot" aria-hidden="true"></span>
-                      <span data-i18n="mock.shieldPill">SHIELD · 993 RULES</span>
+                      <span data-i18n="mock.shieldPill">Ad Blocker · On</span>
                     </span>
                     <span id="mock-clock" class="mock-clock">12:00</span>
                   </div>
@@ -309,7 +309,7 @@
                       </div>
                       <div class="mock-brand-row">
                         <span class="mock-brand-name">Kova</span>
-                        <span class="version-pill" data-version>v2.0.5</span>
+                        <span class="version-pill" data-version>v2.1.0</span>
                       </div>
                     </div>
 
@@ -363,7 +363,7 @@
                   </div>
 
                   <div id="mock-start-footer" class="mock-start-footer">
-                    KOVA SEARCH · ACTIVE · FAST YOUTUBE · ON · VP9/H.264 · V2.0.5
+                    Kova Browser · Ready · v2.1.0
                   </div>
                 </div>
 
@@ -502,40 +502,7 @@
           </div>
 
           <div class="features-grid">
-            <!-- 1. Kova Search -->
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="11" cy="11" r="7" />
-                  <path d="M20 20L16.5 16.5" />
-                </svg>
-              </div>
-              <h3 class="feature-title" data-i18n="features.items.0.title">Kova Search</h3>
-              <p class="feature-desc" data-i18n="features.items.0.desc">
-                $0 in-place obsidian skin over real Google Search results with logical RTL/LTR parity and an instant Classic toggle.
-              </p>
-              <div class="feature-spec">
-                <span data-i18n="features.items.0.spec">LOCAL CSS · ZERO PROXY</span>
-              </div>
-            </article>
-
-            <!-- 2. Fast YouTube Startup -->
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M13 2L4.5 13H11L10 22L19.5 11H13L13 2Z" />
-                </svg>
-              </div>
-              <h3 class="feature-title" data-i18n="features.items.1.title">Fast YouTube Startup</h3>
-              <p class="feature-desc" data-i18n="features.items.1.desc">
-                Suppresses hover previews and Ambient Mode while favoring fast VP9/H.264 codecs and safe residual ad skipping.
-              </p>
-              <div class="feature-spec">
-                <span data-i18n="features.items.1.spec">VP9 / H.264 · PRECONNECT</span>
-              </div>
-            </article>
-
-            <!-- 3. O(1) Kova Shield -->
+            <!-- 1. Stealth YouTube Ad-Blocker -->
             <article class="feature-card">
               <div class="feature-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -543,46 +510,80 @@
                   <path d="M9.2 12.2L11.2 14.2L15 10" />
                 </svg>
               </div>
-              <h3 class="feature-title" data-i18n="features.items.2.title">O(1) Kova Shield</h3>
+              <h3 class="feature-title" data-i18n="features.items.0.title">Stealth YouTube Ad-Blocker</h3>
+              <p class="feature-desc" data-i18n="features.items.0.desc">
+                Uses benign 200 OK surrogates and pre-player stripping so YouTube plays smoothly without ad-blocker popups.
+              </p>
+              <div class="feature-spec">
+                <span data-i18n="features.items.0.spec">SURROGATE 200 OK · AUTO-UPDATE</span>
+              </div>
+            </article>
+
+            <!-- 2. 1-Click Browser Import -->
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3V15M12 15L7.5 10.5M12 15L16.5 10.5" />
+                  <path d="M4 17V19C4 20.1 4.9 21 6 21H18C19.1 21 20 20.1 20 19V17" />
+                </svg>
+              </div>
+              <h3 class="feature-title" data-i18n="features.items.1.title">1-Click Import</h3>
+              <p class="feature-desc" data-i18n="features.items.1.desc">
+                Safely import bookmarks and history from Chrome, Edge, Brave, and Firefox — never touches passwords or cookies.
+              </p>
+              <div class="feature-spec">
+                <span data-i18n="features.items.1.spec">CHROME · EDGE · BRAVE · FIREFOX</span>
+              </div>
+            </article>
+
+            <!-- 3. Brave-Style Context Menu -->
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="4" width="16" height="16" rx="3" />
+                  <path d="M8 9H16M8 13H13M8 17H11" />
+                </svg>
+              </div>
+              <h3 class="feature-title" data-i18n="features.items.2.title">Right-Click Context Menu</h3>
               <p class="feature-desc" data-i18n="features.items.2.desc">
-                Fast right-to-left domain and telemetry blocker written in pure Rust with strict allowlists for auth and downloads.
+                Custom obsidian &amp; Sky Blue menu with local QR code sharing, Translate, Save As, View Source, and Inspect.
               </p>
               <div class="feature-spec">
-                <span data-i18n="features.items.2.spec">993 RULES · SUB-5μS</span>
+                <span data-i18n="features.items.2.spec">LOCAL QR · TRANSLATE · INSPECT</span>
               </div>
             </article>
 
-            <!-- 4. Smart Tab Sleep -->
+            <!-- 4. Crisp Icons & Bookmarks Bar -->
             <article class="feature-card">
               <div class="feature-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" />
+                  <path d="M6 4H18V20L12 16L6 20V4Z" />
                 </svg>
               </div>
-              <h3 class="feature-title" data-i18n="features.items.3.title">Smart Tab Sleep</h3>
+              <h3 class="feature-title" data-i18n="features.items.3.title">HD Icons &amp; Bookmarks Bar</h3>
               <p class="feature-desc" data-i18n="features.items.3.desc">
-                Suspends idle background tabs via native WebView2 TrySuspend while skipping tabs actively playing audio.
+                High-resolution full-color site icons blended with your top sites plus a toggleable Bookmarks Bar (Ctrl+Shift+B).
               </p>
               <div class="feature-spec">
-                <span data-i18n="features.items.3.spec">NATIVE TRYSUSPEND</span>
+                <span data-i18n="features.items.3.spec">CTRL+SHIFT+B · 128PX CACHE</span>
               </div>
             </article>
 
-            <!-- 5. Machined Obsidian UI -->
+            <!-- 5. Bilingual Beginner-Friendly UI -->
             <article class="feature-card">
               <div class="feature-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="4" y="4" width="16" height="16" rx="4" />
-                  <path d="M4 10H20" />
-                  <path d="M9 4V10" />
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3.5 9H20.5M3.5 15H20.5" />
+                  <path d="M12 3C9.2 6.2 9.2 17.8 12 21C14.8 17.8 14.8 6.2 12 3Z" />
                 </svg>
               </div>
-              <h3 class="feature-title" data-i18n="features.items.4.title">Machined Obsidian UI</h3>
+              <h3 class="feature-title" data-i18n="features.items.4.title">Arabic &amp; English UI</h3>
               <p class="feature-desc" data-i18n="features.items.4.desc">
-                Tactile dark metal surfaces with hairline borders, tabular readouts, and selectable Sky Blue, Titanium, and Sage finishes.
+                Full LTR English and RTL Arabic interface with clear plain-language labels, helpful tooltips, and a 3-step setup guide.
               </p>
               <div class="feature-spec">
-                <span data-i18n="features.items.4.spec">3 HARDWARE FINISHES</span>
+                <span data-i18n="features.items.4.spec">EN LTR · عربي RTL</span>
                 <span class="finish-dots" aria-hidden="true">
                   <span class="finish-dot" style="background-color: #38bdf8"></span>
                   <span class="finish-dot" style="background-color: #d4d8e1"></span>
@@ -591,7 +592,7 @@
               </div>
             </article>
 
-            <!-- 6. Native Performance -->
+            <!-- 6. Fast Native Sky Blue Architecture -->
             <article class="feature-card">
               <div class="feature-icon" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -599,12 +600,12 @@
                   <path d="M9 3V7M15 3V7M9 17V21M15 17V21M3 9H7M3 15H7M17 9H21M17 15H21" />
                 </svg>
               </div>
-              <h3 class="feature-title" data-i18n="features.items.5.title">Native Performance</h3>
+              <h3 class="feature-title" data-i18n="features.items.5.title">Fast Native Architecture</h3>
               <p class="feature-desc" data-i18n="features.items.5.desc">
-                Thin Rust backend with a shared WebView2 environment, persistent disk cache, and zero redundant UI polling.
+                Rust + Tauri v2 + shared WebView2 disk cache, Smart Tab Sleep, and the Sky Blue (#38BDF8) machined obsidian finish.
               </p>
               <div class="feature-spec">
-                <span data-i18n="features.items.5.spec">RUST · TAURI v2</span>
+                <span data-i18n="features.items.5.spec">RUST · TAURI v2 · SKY BLUE</span>
               </div>
             </article>
           </div>
@@ -715,7 +716,7 @@
           <div class="release-card">
             <div class="release-top">
               <div class="release-id">
-                <span class="release-tag" data-version>v2.0.5</span>
+                <span class="release-tag" data-version>v2.1.0</span>
                 <span id="release-date" class="release-date">Windows x64</span>
               </div>
 
@@ -741,7 +742,7 @@
 
             <div id="release-body" class="release-body">
               <div class="changelog-group">
-                <h3 class="changelog-group-title" data-version>v2.0.5</h3>
+                <h3 class="changelog-group-title" data-version>v2.1.0</h3>
                 <p style="margin: 0; font-size: 13.5px; color: var(--text-secondary)" data-i18n="changelog.loading">
                   Fetching latest release from GitHub…
                 </p>
@@ -781,7 +782,7 @@
             data-i18n="footer.github"
             >GitHub</a
           >
-          <span class="footer-version" data-version>v2.0.5</span>
+          <span class="footer-version" data-version>v2.1.0</span>
         </div>
       </div>
     </footer>

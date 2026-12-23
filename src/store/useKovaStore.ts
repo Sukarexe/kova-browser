@@ -3,10 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  AiChatMessage,
-  AiConfig,
-  AiConfirmationPayload,
-  AiTurnResponse,
   BookmarkItem,
   DownloadItem,
   ExtensionItem,
@@ -14,11 +10,11 @@ import type {
   HistoryItem,
   KovaFinish,
   LayoutMode,
+  PageContextMenuPayload,
   PerformanceStats,
   QuickNote,
   ScreenshotResult,
   SearchEngineId,
-  SelectionActionPayload,
   ShieldStatus,
   ShieldStatsTick,
   SplitViewState,
@@ -28,8 +24,8 @@ import type {
   TabSleepPayload,
   TabUpdatedPayload,
   ThemeMode,
+  UiLanguage,
   UserscriptItem,
-  VoiceFsmState,
   Workspace,
   YouTubeFastPrefs,
 } from "../types/kova";
@@ -38,23 +34,15 @@ import { SEARCH_ENGINES, resolveInputToUrl } from "../utils/searchUrl";
 export { SEARCH_ENGINES };
 export const buildNavigationUrl = (raw: string, engine: SearchEngineId): string =>
   resolveInputToUrl(raw, engine) ?? "kova://start";
-import {
-  VoiceCaptureSession,
-  playChime,
-  speakJarvisReply,
-  stopSpeaking,
-} from "../utils/jarvisVoice";
 
 export type SettingsTabId =
   | "general"
   | "appearance"
   | "shield"
-  | "ai"
   | "extensions"
-  | "migrator"
+  | "import"
   | "bridges";
 
-let activeRecorder: VoiceCaptureSession | null = null;
 let listenersInitialized = false;
 
 interface KovaStore {
@@ -66,6 +54,7 @@ interface KovaStore {
   activeTabId: string | null;
   tabGroups: TabGroup[];
   bookmarks: BookmarkItem[];
+  topSites: HistoryItem[];
   history: HistoryItem[];
   downloads: DownloadItem[];
   notes: QuickNote[];
@@ -79,6 +68,7 @@ interface KovaStore {
   searchEngine: SearchEngineId;
   sidebarCollapsed: boolean;
   bookmarksBarVisible: boolean;
+  uiLanguage: UiLanguage;
   kovaFinish: KovaFinish;
   grainEnabled: boolean;
   kovaSearchSkinEnabled: boolean;
@@ -109,23 +99,15 @@ interface KovaStore {
   shieldOpen: boolean;
   downloadsOpen: boolean;
   notesOpen: boolean;
-  migratorOpen: boolean;
+  onboardingOpen: boolean;
   overflowOpen: boolean;
   bookmarksOpen: boolean;
   historyOpen: boolean;
   tabContextMenu: { tabId: string; x: number; y: number } | null;
+  pageContextMenu: PageContextMenuPayload | null;
+  qrModalUrl: string | null;
   toastMessage: { text: string; kind: "info" | "error" | "success" } | null;
   screenshotPreview: ScreenshotResult | null;
-
-  // Kova AI ("Jarvis")
-  aiPanelOpen: boolean;
-  aiConfig: AiConfig;
-  aiMessages: AiChatMessage[];
-  voiceState: VoiceFsmState;
-  audioLevel: number;
-  aiError: string | null;
-  wakeModeEnabled: boolean;
-  pendingAiConfirmation: AiConfirmationPayload | null;
 
   // Actions
   bootstrap: () => Promise<void>;
@@ -160,6 +142,7 @@ interface KovaStore {
 
   // Bookmarks, History & Notes
   refreshBookmarks: () => Promise<void>;
+  refreshTopSites: () => Promise<void>;
   toggleCurrentBookmark: () => Promise<void>;
   addBookmark: (title: string, url: string, parentId?: string | null) => Promise<void>;
   deleteBookmark: (id: string) => Promise<void>;
@@ -187,6 +170,7 @@ interface KovaStore {
   setSearchEngine: (engine: SearchEngineId) => Promise<void>;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setBookmarksBarVisible: (visible: boolean) => Promise<void>;
+  setUiLanguage: (lang: UiLanguage) => Promise<void>;
   setKovaFinish: (finish: KovaFinish) => Promise<void>;
   setGrainEnabled: (enabled: boolean) => Promise<void>;
   setKovaSearchSkinEnabled: (enabled: boolean) => Promise<void>;
@@ -213,11 +197,14 @@ interface KovaStore {
   setShieldOpen: (open: boolean) => void;
   setDownloadsOpen: (open: boolean) => void;
   setNotesOpen: (open: boolean) => void;
-  setMigratorOpen: (open: boolean) => void;
+  setOnboardingOpen: (open: boolean) => void;
+  completeOnboarding: () => Promise<void>;
   setOverflowOpen: (open: boolean) => void;
   setBookmarksOpen: (open: boolean) => void;
   setHistoryOpen: (open: boolean) => void;
   setTabContextMenu: (menu: { tabId: string; x: number; y: number } | null) => void;
+  setPageContextMenu: (menu: PageContextMenuPayload | null) => void;
+  setQrModalUrl: (url: string | null) => void;
   closeAllPopovers: () => void;
   dismissScreenshotPreview: () => void;
 
@@ -226,29 +213,20 @@ interface KovaStore {
   clearDownloads: () => Promise<void>;
   refreshUserscripts: () => Promise<void>;
   refreshExtensions: () => Promise<void>;
-
-  // Kova AI ("Jarvis")
-  setAiPanelOpen: (open: boolean) => void;
-  refreshAiConfig: () => Promise<void>;
-  setWakeModeEnabled: (enabled: boolean) => void;
-  sendAiTextTurn: (prompt: string) => Promise<void>;
-  toggleVoiceTurn: () => Promise<void>;
-  stopVoiceSession: () => void;
-  resolveAiConfirmation: (actionId: string, approved: boolean) => Promise<void>;
-  organizeTabsWithAi: () => Promise<void>;
 }
 
 let toastTimer: number | null = null;
 
 export const useKovaStore = create<KovaStore>((set, get) => ({
   initialized: false,
-  appVersion: "2.0.5",
+  appVersion: "2.1.0",
   workspaces: [],
   activeWorkspaceId: "main",
   tabs: [],
   activeTabId: null,
   tabGroups: [],
   bookmarks: [],
+  topSites: [],
   history: [],
   downloads: [],
   notes: [],
@@ -261,6 +239,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   searchEngine: "google",
   sidebarCollapsed: false,
   bookmarksBarVisible: false,
+  uiLanguage: "en",
   kovaFinish: "sky",
   grainEnabled: true,
   kovaSearchSkinEnabled: true,
@@ -302,37 +281,15 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   shieldOpen: false,
   downloadsOpen: false,
   notesOpen: false,
-  migratorOpen: false,
+  onboardingOpen: false,
   overflowOpen: false,
   bookmarksOpen: false,
   historyOpen: false,
   tabContextMenu: null,
+  pageContextMenu: null,
+  qrModalUrl: null,
   toastMessage: null,
   screenshotPreview: null,
-
-  aiPanelOpen: false,
-  aiConfig: {
-    hasApiKey: false,
-    apiKeyHint: "",
-    model: "gemini-2.5-flash",
-    wakeWord: "Jarvis",
-    ttsEnabled: true,
-    ttsSpeed: 1.05,
-    ttsVoice: "",
-  },
-  aiMessages: [
-    {
-      id: "welcome",
-      role: "assistant",
-      text: "Kova AI ready. Press Alt+Space or click the orb to speak, or ask anything here.",
-      timestamp: Date.now(),
-    },
-  ],
-  voiceState: "IDLE",
-  audioLevel: 0,
-  aiError: null,
-  wakeModeEnabled: false,
-  pendingAiConfirmation: null,
 
   showToast: (text, kind = "info") => {
     if (toastTimer !== null) clearTimeout(toastTimer);
@@ -347,7 +304,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     await invoke("set_chrome_layout", {
       layoutMode: s.layoutMode,
       sidebarCollapsed: s.sidebarCollapsed,
-      aiPanelOpen: s.aiPanelOpen,
+      bookmarksBarVisible: s.bookmarksBarVisible,
       findBarOpen: s.findBarOpen,
       splitViewOpen: Boolean(s.splitView),
     }).catch(() => {});
@@ -361,9 +318,9 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         tabs,
         groups,
         bookmarks,
+        topSites,
         shield,
         downloads,
-        aiConfig,
         perfStats,
         pendingUrls,
         appVersion,
@@ -373,12 +330,12 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         invoke<TabRecord[]>("get_tabs"),
         invoke<TabGroup[]>("get_tab_groups"),
         invoke<BookmarkItem[]>("get_bookmarks"),
+        invoke<HistoryItem[]>("get_top_sites", { limit: 12 }).catch(() => []),
         invoke<ShieldStatus>("get_shield_status"),
         invoke<DownloadItem[]>("get_downloads"),
-        invoke<AiConfig>("get_ai_config"),
         invoke<PerformanceStats>("get_performance_stats"),
         invoke<string[]>("take_pending_launch_urls"),
-        getVersion().catch(() => "2.0.6"),
+        getVersion().catch(() => "2.1.0"),
       ]);
 
       const theme = (settings.theme === "light" ? "light" : "dark") as ThemeMode;
@@ -406,13 +363,18 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         : 5;
       const ytPrefs = await invoke<YouTubeFastPrefs>("get_yt_fast_prefs").catch(() => get().ytPrefs);
 
+      const uiLanguage: UiLanguage = settings.uiLanguage === "ar" ? "ar" : "en";
+      const onboardingOpen = settings.onboardingCompleted === "0";
       document.documentElement.setAttribute("data-theme", theme);
       document.documentElement.setAttribute("data-surface", surfaceMode);
       document.documentElement.setAttribute("data-kova-finish", kovaFinish);
       document.documentElement.setAttribute("data-kova-grain", grainEnabled ? "on" : "off");
+      document.documentElement.lang = uiLanguage;
+      document.documentElement.dir = uiLanguage === "ar" ? "rtl" : "ltr";
       try {
         localStorage.setItem("kova-finish", kovaFinish);
         localStorage.setItem("kova-grain", grainEnabled ? "on" : "off");
+        localStorage.setItem("kova-lang", uiLanguage);
       } catch {}
 
       await invoke("set_window_theme", {
@@ -430,16 +392,18 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         activeTabId: firstActive,
         tabGroups: groups,
         bookmarks,
+        topSites,
         shield,
         globalBlockedCount: shield.totalBlocked,
         downloads,
-        aiConfig,
         perfStats,
         theme,
         surfaceMode,
         layoutMode,
         searchEngine,
         bookmarksBarVisible: settings.bookmarksBarVisible === "true",
+        uiLanguage,
+        onboardingOpen,
         kovaFinish,
         grainEnabled,
         kovaSearchSkinEnabled,
@@ -585,11 +549,14 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     );
 
     unlisteners.push(
-      await listen<AiConfirmationPayload>("ai-confirmation-required", (e) => {
-        playChime("confirm");
+      await listen<PageContextMenuPayload>("page-context-menu", (e) => {
         set({
-          pendingAiConfirmation: e.payload,
-          voiceState: "AWAITING_CONFIRMATION",
+          pageContextMenu: e.payload,
+          tabContextMenu: null,
+          overflowOpen: false,
+          shieldOpen: false,
+          downloadsOpen: false,
+          notesOpen: false,
         });
       })
     );
@@ -616,38 +583,6 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     );
 
     unlisteners.push(
-      await listen<SelectionActionPayload>("kova-selection-action", (e) => {
-        const { action, text } = e.payload;
-        const promptMap: Record<string, string> = {
-          explain: `Explain this selected text clearly:\n"${text}"`,
-          summarize: `Summarize these key points concisely:\n"${text}"`,
-          translate: `Translate this text cleanly (to Arabic if English, or to English if Arabic):\n"${text}"`,
-        };
-        set({ aiPanelOpen: true });
-        get().syncChromeLayout();
-        get().sendAiTextTurn(promptMap[action] || `Help with: "${text}"`);
-      })
-    );
-
-    unlisteners.push(
-      await listen<string>("ai-action-close-tab", (e) => {
-        get().closeTab(e.payload);
-      })
-    );
-
-    unlisteners.push(
-      await listen<string>("ai-action-switch-tab", (e) => {
-        get().activateTab(e.payload);
-      })
-    );
-
-    unlisteners.push(
-      await listen<{ tabId: string; url: string }>("ai-action-navigate-tab", (e) => {
-        get().navigateTab(e.payload.tabId, e.payload.url);
-      })
-    );
-
-    unlisteners.push(
       await listen<string>("native-shortcut", (e) => {
         const act = e.payload;
         const s = get();
@@ -668,7 +603,13 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         else if (act === "toggle-downloads") s.setDownloadsOpen(!s.downloadsOpen);
         else if (act === "open-settings") s.openSettings("general");
         else if (act === "open-devtools") s.openDevTools();
-        else if (act === "toggle-fullscreen") {
+        else if (act === "toggle-bookmarks-bar") {
+          s.setBookmarksBarVisible(!s.bookmarksBarVisible);
+        } else if (act === "print-page" && activeId) {
+          invoke("page_edit_action", { tabId: activeId, action: "print" }).catch(() => {});
+        } else if (act === "view-source" && activeId) {
+          invoke("view_page_source", { tabId: activeId }).catch(() => {});
+        } else if (act === "toggle-fullscreen") {
           invoke<boolean>("win_toggle_fullscreen")
             .then((fs) => set({ isHtmlFullscreen: fs }))
             .catch(() => {});
@@ -694,19 +635,10 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
             const target = num === 9 ? s.tabs[s.tabs.length - 1] : s.tabs[num - 1];
             if (target) s.activateTab(target.id);
           }
-        } else if (act === "toggle-jarvis") {
-          set({ aiPanelOpen: true });
-          s.syncChromeLayout();
-          s.toggleVoiceTurn();
         } else if (act === "open-command-palette") {
           s.setCommandPaletteOpen(!s.commandPaletteOpen);
-        } else if (act === "toggle-ai-panel") {
-          set({ aiPanelOpen: !s.aiPanelOpen });
-          s.syncChromeLayout();
         } else if (act === "toggle-split-view") {
           s.toggleSplitView();
-        } else if (act === "toggle-privacy-blur") {
-          s.togglePrivacyBlur();
         }
       })
     );
@@ -1177,6 +1109,22 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       key: "bookmarksBarVisible",
       value: visible ? "true" : "false",
     }).catch(() => {});
+    await get().syncChromeLayout();
+  },
+
+  setUiLanguage: async (uiLanguage) => {
+    set({ uiLanguage });
+    document.documentElement.lang = uiLanguage;
+    document.documentElement.dir = uiLanguage === "ar" ? "rtl" : "ltr";
+    try {
+      localStorage.setItem("kova-lang", uiLanguage);
+    } catch {}
+    await invoke("set_setting", { key: "uiLanguage", value: uiLanguage }).catch(() => {});
+  },
+
+  refreshTopSites: async () => {
+    const topSites = await invoke<HistoryItem[]>("get_top_sites", { limit: 12 }).catch(() => []);
+    set({ topSites });
   },
 
   toggleSplitView: async () => {
@@ -1278,8 +1226,17 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
     });
   },
 
-  setMigratorOpen: (migratorOpen) =>
-    set({ migratorOpen, overflowOpen: false, settingsOpen: false }),
+  setOnboardingOpen: (onboardingOpen) =>
+    set({ onboardingOpen, settingsOpen: false, overflowOpen: false }),
+
+  completeOnboarding: async () => {
+    set({ onboardingOpen: false });
+    await invoke("set_setting", { key: "onboardingCompleted", value: "1" }).catch(() => {});
+  },
+
+  setPageContextMenu: (pageContextMenu) => set({ pageContextMenu }),
+
+  setQrModalUrl: (qrModalUrl) => set({ qrModalUrl }),
 
   setOverflowOpen: (overflowOpen) =>
     set({
@@ -1308,11 +1265,12 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       shieldOpen: false,
       downloadsOpen: false,
       notesOpen: false,
-      migratorOpen: false,
       overflowOpen: false,
       bookmarksOpen: false,
       historyOpen: false,
       tabContextMenu: null,
+      pageContextMenu: null,
+      qrModalUrl: null,
       omniboxDropdownOpen: false,
     });
     invoke("set_overlay_visible", { visible: false }).catch(() => {});
@@ -1338,244 +1296,5 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   refreshExtensions: async () => {
     const extensions = await invoke<ExtensionItem[]>("list_extensions").catch(() => []);
     set({ extensions });
-  },
-
-  setAiPanelOpen: (aiPanelOpen) => {
-    set({ aiPanelOpen });
-    get().syncChromeLayout();
-  },
-
-  refreshAiConfig: async () => {
-    const aiConfig = await invoke<AiConfig>("get_ai_config").catch(() => get().aiConfig);
-    set({ aiConfig });
-  },
-
-  setWakeModeEnabled: (wakeModeEnabled) => set({ wakeModeEnabled }),
-
-  sendAiTextTurn: async (prompt) => {
-    const trimmed = prompt.trim();
-    if (!trimmed) return;
-    stopSpeaking();
-    const userMsg: AiChatMessage = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      text: trimmed,
-      timestamp: Date.now(),
-    };
-    const historySlice = get()
-      .aiMessages.slice(-8)
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => ({ role: m.role, text: m.text }));
-
-    set((state) => ({
-      aiMessages: [...state.aiMessages, userMsg],
-      voiceState: "PROCESSING",
-      aiError: null,
-    }));
-
-    try {
-      const res = await invoke<AiTurnResponse>("ai_send_turn", {
-        req: {
-          text: trimmed,
-          audioBase64: null,
-          audioMime: null,
-          history: historySlice,
-        },
-      });
-      const replyMsg: AiChatMessage = {
-        id: `a-${Date.now()}`,
-        role: "assistant",
-        text: res.reply,
-        tools: res.toolsUsed,
-        timestamp: Date.now(),
-      };
-      set((state) => ({
-        aiMessages: [...state.aiMessages, replyMsg],
-      }));
-
-      const cfg = get().aiConfig;
-      const lang = /[\u0600-\u06FF]/.test(res.reply) ? "ar" : "en";
-      if (get().pendingAiConfirmation) {
-        set({ voiceState: "AWAITING_CONFIRMATION" });
-      } else if (cfg.ttsEnabled && res.reply) {
-        // Iron Law #9: Anti-echo lock during SPEAKING
-        activeRecorder?.cancel();
-        activeRecorder = null;
-        speakJarvisReply(
-          res.reply,
-          lang,
-          cfg.ttsSpeed,
-          cfg.ttsVoice,
-          () => set({ voiceState: "SPEAKING" }),
-          () => set({ voiceState: "IDLE" })
-        );
-      } else {
-        set({ voiceState: "IDLE" });
-      }
-    } catch (err) {
-      const msg = String(err);
-      set((state) => ({
-        voiceState: "ERROR",
-        aiError: msg,
-        aiMessages: [
-          ...state.aiMessages,
-          { id: `e-${Date.now()}`, role: "system", text: msg, timestamp: Date.now() },
-        ],
-      }));
-    }
-  },
-
-  toggleVoiceTurn: async () => {
-    const cur = get().voiceState;
-
-    // Instant Barge-in if speaking or awaiting processing
-    if (cur === "SPEAKING") {
-      stopSpeaking();
-      set({ voiceState: "IDLE" });
-    }
-    if (cur === "LISTENING" && activeRecorder) {
-      activeRecorder.stop();
-      return;
-    }
-
-    if (!get().aiConfig.hasApiKey) {
-      set({
-        aiPanelOpen: true,
-        voiceState: "ERROR",
-        aiError: "Add a Gemini API key in Settings -> Kova AI to activate Jarvis.",
-      });
-      get().syncChromeLayout();
-      return;
-    }
-
-    stopSpeaking();
-    playChime("start");
-    set({ aiPanelOpen: true, voiceState: "LISTENING", audioLevel: 0, aiError: null });
-    get().syncChromeLayout();
-
-    const session = new VoiceCaptureSession();
-    activeRecorder = session;
-
-    try {
-      const captured = await session.capture((lvl) => set({ audioLevel: lvl }));
-      activeRecorder = null;
-      set({ audioLevel: 0 });
-      if (!captured) {
-        set({ voiceState: "IDLE" });
-        return;
-      }
-
-      set({ voiceState: "PROCESSING" });
-      const historySlice = get()
-        .aiMessages.slice(-8)
-        .filter((m) => m.role === "user" || m.role === "assistant")
-        .map((m) => ({ role: m.role, text: m.text }));
-
-      set((state) => ({
-        aiMessages: [
-          ...state.aiMessages,
-          {
-            id: `u-${Date.now()}`,
-            role: "user",
-            text: "🎙️ [Voice command]",
-            timestamp: Date.now(),
-          },
-        ],
-      }));
-
-      const res = await invoke<AiTurnResponse>("ai_send_turn", {
-        req: {
-          text: null,
-          audioBase64: captured.audioBase64,
-          audioMime: captured.mimeType,
-          history: historySlice,
-        },
-      });
-
-      set((state) => ({
-        aiMessages: [
-          ...state.aiMessages,
-          {
-            id: `a-${Date.now()}`,
-            role: "assistant",
-            text: res.reply,
-            tools: res.toolsUsed,
-            timestamp: Date.now(),
-          },
-        ],
-      }));
-
-      const cfg = get().aiConfig;
-      const lang = /[\u0600-\u06FF]/.test(res.reply) ? "ar" : "en";
-      if (get().pendingAiConfirmation) {
-        set({ voiceState: "AWAITING_CONFIRMATION" });
-      } else if (cfg.ttsEnabled && res.reply) {
-        speakJarvisReply(
-          res.reply,
-          lang,
-          cfg.ttsSpeed,
-          cfg.ttsVoice,
-          () => set({ voiceState: "SPEAKING" }),
-          () => set({ voiceState: "IDLE" })
-        );
-      } else {
-        set({ voiceState: "IDLE" });
-      }
-    } catch (err) {
-      activeRecorder = null;
-      set({
-        audioLevel: 0,
-        voiceState: "ERROR",
-        aiError: String(err),
-      });
-    }
-  },
-
-  stopVoiceSession: () => {
-    activeRecorder?.cancel();
-    activeRecorder = null;
-    stopSpeaking();
-    set({ voiceState: "IDLE", audioLevel: 0 });
-  },
-
-  resolveAiConfirmation: async (actionId, approved) => {
-    try {
-      await invoke("resolve_ai_confirmation", { actionId, approved });
-      set((state) => ({
-        pendingAiConfirmation: null,
-        voiceState: "IDLE",
-        aiMessages: [
-          ...state.aiMessages,
-          {
-            id: `sys-${Date.now()}`,
-            role: "system",
-            text: approved
-              ? "Action confirmed by user and executed."
-              : "Action blocked/cancelled by user.",
-            timestamp: Date.now(),
-          },
-        ],
-      }));
-    } catch (err) {
-      set({
-        pendingAiConfirmation: null,
-        voiceState: "ERROR",
-        aiError: String(err),
-      });
-    }
-  },
-
-  organizeTabsWithAi: async () => {
-    try {
-      const msg = await invoke<string>("organize_tabs_with_ai");
-      const [tabs, groups] = await Promise.all([
-        invoke<TabRecord[]>("get_tabs"),
-        invoke<TabGroup[]>("get_tab_groups"),
-      ]);
-      set({ tabs, tabGroups: groups });
-      get().showToast(msg, "success");
-    } catch (err) {
-      get().showToast(String(err), "error");
-    }
   },
 }));
