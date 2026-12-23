@@ -544,36 +544,27 @@ impl KovaShield {
 
     #[inline]
     fn is_critical_allowlist_host(host: &str) -> bool {
+        let hb = host.as_bytes();
+        // Fast-allow *.gstatic.com (Google Search thumbnails, ssl.gstatic.com, fonts.gstatic.com)
+        if hb.len() >= 11
+            && (eq_ascii_ci(host, "gstatic.com")
+                || (hb.len() > 12 && hb[hb.len() - 12..].eq_ignore_ascii_case(b".gstatic.com")))
+        {
+            return true;
+        }
         match host.len() {
-            11 => matches!(host.as_bytes()[0], b'i' | b'I') && eq_ascii_ci(host, "i.ytimg.com"),
-            13 => matches!(host.as_bytes()[0], b'y' | b'Y') && eq_ascii_ci(host, "yt3.ggpht.com"),
-            14 => {
-                (matches!(host.as_bytes()[0], b'o' | b'O') && eq_ascii_ci(host, "ogs.google.com"))
-                    || (matches!(host.as_bytes()[0], b's' | b'S')
-                        && eq_ascii_ci(host, "ssl.gstatic.com"))
-            }
-            17 => {
-                matches!(host.as_bytes()[0], b'f' | b'F') && eq_ascii_ci(host, "fonts.gstatic.com")
-            }
-            19 => {
-                matches!(host.as_bytes()[0], b'a' | b'A')
-                    && eq_ascii_ci(host, "accounts.google.com")
-            }
+            11 => matches!(hb[0], b'i' | b'I') && eq_ascii_ci(host, "i.ytimg.com"),
+            13 => matches!(hb[0], b'y' | b'Y') && eq_ascii_ci(host, "yt3.ggpht.com"),
+            14 => matches!(hb[0], b'o' | b'O') && eq_ascii_ci(host, "ogs.google.com"),
+            19 => matches!(hb[0], b'a' | b'A') && eq_ascii_ci(host, "accounts.google.com"),
             20 => {
-                (matches!(host.as_bytes()[0], b'm' | b'M')
-                    && eq_ascii_ci(host, "myaccount.google.com"))
-                    || (matches!(host.as_bytes()[0], b'f' | b'F')
-                        && eq_ascii_ci(host, "fonts.googleapis.com"))
+                (matches!(hb[0], b'm' | b'M') && eq_ascii_ci(host, "myaccount.google.com"))
+                    || (matches!(hb[0], b'f' | b'F') && eq_ascii_ci(host, "fonts.googleapis.com"))
             }
-            21 => {
-                matches!(host.as_bytes()[0], b'o' | b'O')
-                    && eq_ascii_ci(host, "oauth2.googleapis.com")
-            }
+            21 => matches!(hb[0], b'o' | b'O') && eq_ascii_ci(host, "oauth2.googleapis.com"),
             25 => {
-                matches!(host.as_bytes()[0], b'l' | b'L')
-                    && eq_ascii_ci(host, "lh3.googleusercontent.com")
+                matches!(hb[0], b'l' | b'L') && eq_ascii_ci(host, "lh3.googleusercontent.com")
             }
-            11..=15 if eq_ascii_ci(host, "gstatic.com") => true,
             _ => false,
         }
     }

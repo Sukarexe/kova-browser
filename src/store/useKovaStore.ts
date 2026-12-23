@@ -378,7 +378,7 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
         invoke<AiConfig>("get_ai_config"),
         invoke<PerformanceStats>("get_performance_stats"),
         invoke<string[]>("take_pending_launch_urls"),
-        getVersion().catch(() => "2.0.5"),
+        getVersion().catch(() => "2.0.6"),
       ]);
 
       const theme = (settings.theme === "light" ? "light" : "dark") as ThemeMode;
@@ -802,7 +802,9 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       return;
     }
     try {
+      const t0 = performance.now();
       const updated = await invoke<TabRecord>("navigate_tab", { tabId, url });
+      console.info(`[Kova][Perf] t0_to_t1_ipc_ms=${(performance.now() - t0).toFixed(1)}`, url);
       set((state) => ({
         tabs: state.tabs.map((t) => (t.id === tabId ? updated : t)),
         activeTabId: tabId,

@@ -50,6 +50,7 @@ pub struct AppState {
     pub last_requested_url: Arc<Mutex<HashMap<String, String>>>,
     pub tab_history: Arc<Mutex<HashMap<String, (Vec<TabHistoryEntry>, usize)>>>,
     pub tab_last_active: Arc<Mutex<HashMap<String, Instant>>>,
+    pub nav_perf: Arc<Mutex<HashMap<String, (Instant, String, &'static str)>>>,
     pub closed_tabs: Arc<Mutex<Vec<TabRecord>>>,
     pub active_tab_id: Arc<Mutex<Option<String>>>,
     pub active_workspace_id: Arc<Mutex<String>>,
@@ -129,6 +130,18 @@ impl AppState {
             .get_setting("kovaSearchSkinEnabled")?
             .map(|v| v != "false")
             .unwrap_or(true);
+
+        let migrated_v206 = db
+            .get_setting("kova_accent_migrated_v206")?
+            .map(|v| v == "1")
+            .unwrap_or(false);
+        if !migrated_v206 {
+            let stored_finish = db.get_setting("kovaFinish")?;
+            if !matches!(stored_finish.as_deref(), Some("sky" | "titanium" | "sage")) {
+                let _ = db.set_setting("kovaFinish", "sky");
+            }
+            let _ = db.set_setting("kova_accent_migrated_v206", "1");
+        }
 
         let kova_finish = db
             .get_setting("kovaFinish")?
@@ -252,6 +265,7 @@ impl AppState {
             last_requested_url: Arc::new(Mutex::new(initial_last_req)),
             tab_history: Arc::new(Mutex::new(HashMap::new())),
             tab_last_active: Arc::new(Mutex::new(last_active)),
+            nav_perf: Arc::new(Mutex::new(HashMap::new())),
             closed_tabs: Arc::new(Mutex::new(Vec::new())),
             active_tab_id: Arc::new(Mutex::new(initial_active_tab_id)),
             active_workspace_id: Arc::new(Mutex::new(active_ws)),

@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.0.6 — Sky Blue (#38BDF8), Search Speed Fixes & Faster Builds
+
+### Sky Blue Default Accent & One-Time Migration
+- Switched the default accent palette everywhere across the desktop app, injected Kova Search skin, selection pill/error card, and `docs/` landing page from orange to **Sky Blue** (`#38BDF8` / hover `#5CC8FF` / ink `#08131A`), keeping optional `Titanium` and `Sage` finishes.
+- Added a one-time migration (`kova_accent_migrated_v206`) in both SQLite (`state.rs`) and `localStorage` (`main.tsx`) so existing installs seamlessly switch to `"sky"` while preserving future user finish choices.
+
+### Search Responsiveness & Paint Speed
+- Removed expensive `:has(...)` selectors and sticky `backdrop-filter: blur(...)` rules from `kova_search_skin.js` and shortened its `MutationObserver` lifetime so Google Search paints immediately.
+- Scoped YouTube-specific `:has(...)` cosmetic rules in `webview_manager.rs` strictly to `youtube.com`, fast-allowed `*.gstatic.com` in `kova_shield.rs`, and deferred replacement pre-warmed WebView2 spawning to `2500ms`.
+- Added `[Kova][Perf]` navigation timing logs (`t0->t1`, `t2->t3`, `t2->t4`, `t2->t5`) and switched WebView2 startup flags based on live QUIC testing.
+
+### Build Speed
+- Tuned `[profile.release]` to `lto = "thin"` and `codegen-units = 16` while preserving `strip = "none"` and default `panic = "unwind"` for Windows PE/AV hygiene.
+- Updated GitHub Actions `swatinem/rust-cache@v2` workspace configuration to `src-tauri -> target`.
+
 ## v2.0.5 — Kova Search Skin, YouTube Fast-Start, O(1) Shield, Tab Sleep & Machined Obsidian UI
 
 ### Speed Layer & Faster YouTube Startup ($0 Local Only)

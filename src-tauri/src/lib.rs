@@ -108,7 +108,7 @@ fn configure_webview2_startup_flags() {
 
     let mut args: Vec<String> = vec![
         "--process-per-site",
-        "--enable-quic",
+        "--disable-quic",
         "--enable-features=BackForwardCache,ParallelDownloading",
         "--disable-background-networking",
         "--disable-component-update",

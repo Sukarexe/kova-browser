@@ -9,8 +9,15 @@ import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import App from "./App";
 
-// Apply persisted hardware finish & grain synchronously before first paint (zero flash)
+// One-time v2.0.6 Sky Blue migration + synchronous first-paint finish/grain apply
 try {
+  if (localStorage.getItem("kova_accent_migrated_v206") !== "1") {
+    const prevFinish = localStorage.getItem("kova-finish");
+    if (!prevFinish || prevFinish === "ember") {
+      localStorage.setItem("kova-finish", "sky");
+    }
+    localStorage.setItem("kova_accent_migrated_v206", "1");
+  }
   const savedFinish = localStorage.getItem("kova-finish");
   const finish =
     savedFinish === "titanium" || savedFinish === "sage" || savedFinish === "sky"

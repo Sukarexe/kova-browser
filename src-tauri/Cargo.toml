@@ -1,6 +1,6 @@
 [package]
 name = "kova-browser"
-version = "2.0.5"
+version = "2.0.6"
 description = "Kova — Fast Rust & AI Browser for Windows"
 authors = ["Kova Browser"]
 edition = "2021"
@@ -55,5 +55,5 @@ windows = { version = "0.62", features = [
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = "none"

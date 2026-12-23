@@ -64,10 +64,21 @@ const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
     window.__kovaShieldEnabled = true;
   }
 
-  const COSMETIC_CSS = `
+  const BASE_COSMETIC_CSS = `
     [id^="google_ads_iframe"], ins.adsbygoogle, .adsbygoogle, [data-ad-slot],
     iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"],
-    #onetrust-banner-sdk, #CybotCookiebotDialog, .cc-window,
+    #onetrust-banner-sdk, #CybotCookiebotDialog, .cc-window {
+      display: none !important;
+      visibility: hidden !important;
+      height: 0 !important;
+      min-height: 0 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      overflow: hidden !important;
+    }
+  `;
+
+  const YT_COSMETIC_CSS = `
     ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer,
     ytd-promoted-video-renderer, ytd-display-ad-renderer, ytd-banner-promo-renderer,
     ytd-action-companion-ad-renderer, ytd-companion-slot-renderer, ytd-statement-banner-renderer,
@@ -90,6 +101,8 @@ const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
     }
   `;
 
+  const isYtHost = /(^|\.)youtube\.com$/i.test(location.hostname || '');
+
   const injectStyle = () => {
     if (window.__kovaShieldEnabled === false) {
       document.getElementById('kova-shield-css')?.remove();
@@ -101,7 +114,7 @@ const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
     if (!st) {
       st = document.createElement('style');
       st.id = 'kova-shield-css';
-      st.textContent = COSMETIC_CSS;
+      st.textContent = isYtHost ? (BASE_COSMETIC_CSS + YT_COSMETIC_CSS) : BASE_COSMETIC_CSS;
       parent.appendChild(st);
     }
   };
@@ -125,8 +138,8 @@ const KOVA_COSMETIC_AND_PILL_JS: &str = r#"(() => {
       btn.type = 'button';
       btn.textContent = label;
       btn.style.cssText = 'background:transparent;border:none;color:#f3f4f6;padding:3px 9px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:500;';
-      btn.addEventListener('mouseenter', () => { btn.style.background = '#3b82f6'; });
-      btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; });
+      btn.addEventListener('mouseenter', () => { btn.style.background = '#38bdf8'; btn.style.color = '#08131a'; });
+      btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; btn.style.color = '#f3f4f6'; });
       btn.addEventListener('mousedown', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -862,7 +875,8 @@ fn attach_native_webview2_hooks(
     is_prewarmed: bool,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller2, ICoreWebView2_4, ICoreWebView2_8, COREWEBVIEW2_COLOR,
+        ICoreWebView2Controller2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2_8,
+        COREWEBVIEW2_COLOR,
         COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
         COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_KEY_EVENT_KIND,
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
@@ -877,11 +891,11 @@ fn attach_native_webview2_hooks(
     };
     use webview2_com::{
         take_pwstr, AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler,
-        ContainsFullScreenElementChangedEventHandler, DocumentTitleChangedEventHandler,
-        DownloadStartingEventHandler, HistoryChangedEventHandler,
+        ContainsFullScreenElementChangedEventHandler, DOMContentLoadedEventHandler,
+        DocumentTitleChangedEventHandler, DownloadStartingEventHandler, HistoryChangedEventHandler,
         IsDocumentPlayingAudioChangedEventHandler, NavigationCompletedEventHandler,
-        NewWindowRequestedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
-        StateChangedEventHandler, WebMessageReceivedEventHandler,
+        NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
+        SourceChangedEventHandler, StateChangedEventHandler, WebMessageReceivedEventHandler,
         WebResourceRequestedEventHandler,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -1291,6 +1305,59 @@ fn attach_native_webview2_hooks(
                 stored_tokens.push(audio_token);
             }
 
+            // 7b. [Kova][Perf] NavigationStarting & DOMContentLoaded timestamps
+            let app_ns = app_for_com.clone();
+            let lbl_ns = wv_label_for_com.clone();
+            let mut ns_token: i64 = 0;
+            unsafe {
+                let _ = core.add_NavigationStarting(
+                    &NavigationStartingEventHandler::create(Box::new(move |_sender, _args| {
+                        if let Some(state) = app_ns.try_state::<AppState>() {
+                            if let Some(tid) = resolve_tab_id_for_wv(&state, &lbl_ns) {
+                                if let Ok(map) = state.nav_perf.lock() {
+                                    if let Some((t0, host, mode)) = map.get(&tid) {
+                                        eprintln!(
+                                            "[Kova][Perf] t3_nav_starting host={host} mode={mode} elapsed_ms={:.1}",
+                                            t0.elapsed().as_secs_f64() * 1000.0
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut ns_token,
+                );
+            }
+            stored_tokens.push(ns_token);
+
+            if let Ok(core2) = core.cast::<ICoreWebView2_2>() {
+                let app_dcl = app_for_com.clone();
+                let lbl_dcl = wv_label_for_com.clone();
+                let mut dcl_token: i64 = 0;
+                unsafe {
+                    let _ = core2.add_DOMContentLoaded(
+                        &DOMContentLoadedEventHandler::create(Box::new(move |_sender, _args| {
+                            if let Some(state) = app_dcl.try_state::<AppState>() {
+                                if let Some(tid) = resolve_tab_id_for_wv(&state, &lbl_dcl) {
+                                    if let Ok(map) = state.nav_perf.lock() {
+                                        if let Some((t0, host, mode)) = map.get(&tid) {
+                                            eprintln!(
+                                                "[Kova][Perf] t4_dom_content_loaded host={host} mode={mode} elapsed_ms={:.1}",
+                                                t0.elapsed().as_secs_f64() * 1000.0
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(())
+                        })),
+                        &mut dcl_token,
+                    );
+                }
+                stored_tokens.push(dcl_token);
+            }
+
             // 8. Styled Obsidian Offline/Network Error Card (never triggers on 0 / 14 / internal URLs)
             let app_err = app_for_com.clone();
             let lbl_err = wv_label_for_com.clone();
@@ -1305,6 +1372,18 @@ fn attach_native_webview2_hooks(
                         let mut success = BOOL(1);
                         args.IsSuccess(&mut success)?;
                         if success.as_bool() {
+                            if let Some(state) = app_err.try_state::<AppState>() {
+                                if let Some(tid) = resolve_tab_id_for_wv(&state, &lbl_err) {
+                                    if let Ok(mut map) = state.nav_perf.lock() {
+                                        if let Some((t0, host, mode)) = map.remove(&tid) {
+                                            eprintln!(
+                                                "[Kova][Perf] t5_nav_completed host={host} mode={mode} elapsed_ms={:.1}",
+                                                t0.elapsed().as_secs_f64() * 1000.0
+                                            );
+                                        }
+                                    }
+                                }
+                            }
                             return Ok(());
                         }
                         let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
@@ -1350,8 +1429,8 @@ fn attach_native_webview2_hooks(
     h1 {{ font-size:19px; font-weight:600; margin:0 0 8px; letter-spacing:-0.02em; }}
     p {{ font-size:13.5px; color:#8b919d; line-height:1.5; margin:0 0 22px; }}
     p strong {{ color:#f3f4f6; }}
-    button {{ background:#3b82f6; color:#fff; border:none; border-radius:8px; padding:9px 22px; font-size:13px; font-weight:600; cursor:pointer; }}
-    button:hover {{ background:#2563eb; }}
+    button {{ background:#38bdf8; color:#08131a; border:none; border-radius:8px; padding:9px 22px; font-size:13px; font-weight:600; cursor:pointer; }}
+    button:hover {{ background:#5cc8ff; }}
   </style></head><body><div class="card"><h1>Kova Can\u2019t Connect</h1><p>Couldn\u2019t reach <strong>{escaped_host}</strong> (network error {err_code}).</p><button id="kova-retry-btn" type="button">Try Again</button></div></body>`;
   document.getElementById('kova-retry-btn')?.addEventListener('click', () => {{ window.location.href = retryUrl; }});
 }})();"#
@@ -2226,7 +2305,7 @@ pub fn ensure_prewarmed_pool(app: &AppHandle) {
 fn schedule_pool_replenish(app: &AppHandle) {
     let app_bg = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(Duration::from_millis(2500)).await;
         let _ = app_bg.clone().run_on_main_thread(move || {
             ensure_prewarmed_pool(&app_bg);
         });
@@ -2241,6 +2320,10 @@ pub fn spawn_or_claim_tab_webview(
     bounds: &ViewportBounds,
     is_private: bool,
 ) -> Result<(), String> {
+    let perf_host = Url::parse(target_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| target_url.to_string());
     if let Some(wv) = get_tab_webview(app, state, tab_id) {
         if let Some(lbl) = state
             .tab_webview_labels
@@ -2252,6 +2335,10 @@ pub fn spawn_or_claim_tab_webview(
         }
         record_last_requested_url(state, tab_id, target_url);
         let parsed = Url::parse(target_url).map_err(|e| e.to_string())?;
+        if let Ok(mut map) = state.nav_perf.lock() {
+            map.insert(tab_id.to_string(), (Instant::now(), perf_host.clone(), "existing"));
+        }
+        eprintln!("[Kova][Perf] t2_navigate host={perf_host} mode=existing");
         if wv.navigate(parsed).is_ok() {
             return Ok(());
         }
@@ -2283,6 +2370,10 @@ pub fn spawn_or_claim_tab_webview(
             record_last_requested_url(state, tab_id, target_url);
             if let Some(wv) = app.get_webview(&warm_lbl) {
                 let parsed = Url::parse(target_url).map_err(|e| e.to_string())?;
+                if let Ok(mut map) = state.nav_perf.lock() {
+                    map.insert(tab_id.to_string(), (Instant::now(), perf_host.clone(), "pool"));
+                }
+                eprintln!("[Kova][Perf] t2_navigate host={perf_host} mode=pool");
                 if wv.navigate(parsed).is_ok() {
                     schedule_pool_replenish(app);
                     return Ok(());
@@ -2303,6 +2394,11 @@ pub fn spawn_or_claim_tab_webview(
     invalidate_webview_geometry_cache(state, &lbl);
     update_hot_meta_for_tab(state, &lbl, tab_id, target_url);
     record_last_requested_url(state, tab_id, target_url);
+
+    if let Ok(mut map) = state.nav_perf.lock() {
+        map.insert(tab_id.to_string(), (Instant::now(), perf_host.clone(), "cold"));
+    }
+    eprintln!("[Kova][Perf] t2_navigate host={perf_host} mode=cold");
 
     spawn_raw_webview(
         app,

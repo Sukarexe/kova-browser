@@ -87,12 +87,10 @@
       color: var(--kova-text) !important;
     }
 
-    /* Sticky Machined Header */
+    /* Solid Machined Header (zero backdrop-filter stall in WebView2) */
     html.kova-search-active header,
     html.kova-search-active #searchform {
-      background: rgba(20, 21, 26, 0.94) !important;
-      backdrop-filter: blur(12px) !important;
-      -webkit-backdrop-filter: blur(12px) !important;
+      background: #14151a !important;
       border-bottom: 1px solid var(--kova-border) !important;
     }
 
@@ -137,18 +135,20 @@
       border-bottom: 2px solid var(--kova-accent) !important;
     }
 
-    /* Elevated Result Cards (empty-div safe) */
-    html.kova-search-active #rso > div:has(h3):not(:has(table[role="presentation"])) {
+    /* Flat Result Cards (zero :has() layout thrashing) */
+    html.kova-search-active #rso .g,
+    html.kova-search-active #rso .MjjYud > div > div[data-hveid] {
       background: var(--kova-card) !important;
       border: 1px solid var(--kova-border) !important;
       border-radius: 14px !important;
-      padding: 16px 20px !important;
+      padding: 14px 18px !important;
       margin-bottom: 12px !important;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
       transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1) !important;
     }
 
-    html.kova-search-active #rso > div:has(h3):not(:has(table[role="presentation"])):hover {
+    html.kova-search-active #rso .g:hover,
+    html.kova-search-active #rso .MjjYud > div > div[data-hveid]:hover {
       background: var(--kova-card-hover) !important;
       border-color: var(--kova-border-strong) !important;
     }
@@ -278,11 +278,9 @@
       gap: 2px;
       padding: 3px;
       border-radius: 999px;
-      background: rgba(20, 21, 26, 0.94);
+      background: #14151a;
       border: 1px solid rgba(255, 255, 255, 0.11);
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
       font-family: "Plus Jakarta Sans", "Segoe UI Variable", system-ui, sans-serif;
     }
 
@@ -440,7 +438,9 @@
 
   const onReady = () => {
     applyState();
-    // Brief CAPTCHA guard observer on root childList only
+    if (hasCaptchaChallenge()) return;
+    if (document.querySelector(".kova-search-brand")) return;
+    // Brief CAPTCHA/logo guard observer on root childList only; disconnects promptly
     const obs = new MutationObserver(() => {
       if (hasCaptchaChallenge()) {
         document.documentElement.classList.remove("kova-search-active");
@@ -450,10 +450,11 @@
         obs.disconnect();
       } else if (document.querySelector("#logo, .logo a")) {
         syncLogoSwap();
+        obs.disconnect();
       }
     });
     obs.observe(document.documentElement, { childList: true, subtree: false });
-    setTimeout(() => obs.disconnect(), 8000);
+    setTimeout(() => obs.disconnect(), 2500);
   };
 
   if (document.readyState === "loading") {
