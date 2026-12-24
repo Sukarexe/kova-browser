@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { RefreshCw, Settings, Shield, ShieldCheck, ShieldOff } from "lucide-react";
+import { RefreshCw, Settings, Shield, ShieldCheck, ShieldOff, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
 import { useT } from "../../i18n/translations";
 import type { ShieldTabReport } from "../../types/kova";
@@ -45,33 +45,37 @@ export const ShieldPopover: React.FC = () => {
   if (!open) return null;
 
   return (
-    <>
-      <div className="fixed inset-0 z-[998]" onClick={() => setOpen(false)} />
-      <div
-        data-no-drag="true"
-        onMouseDown={(e) => e.stopPropagation()}
-        style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-12 top-[42px] z-[999] w-[328px] rounded-2xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-4"
-      >
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            {shield.globalEnabled ? (
-              <ShieldCheck className="w-5 h-5 text-[var(--status-ok)]" />
-            ) : (
-              <ShieldOff className="w-5 h-5 text-[var(--text-muted)]" />
-            )}
-            <div>
-              <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                {t.adblock.title}
-              </h3>
-              <p className="text-[11px] text-[var(--text-secondary)]">{t.adblock.subtitle}</p>
-            </div>
-          </div>
+    <aside
+      data-no-drag="true"
+      className="w-[332px] h-full shrink-0 bg-[var(--bg-surface)] border-s border-[var(--border-hairline)] flex flex-col overflow-hidden"
+    >
+      <div className="h-11 px-4 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0">
+        <div className="flex items-center gap-2">
+          {shield.globalEnabled ? (
+            <ShieldCheck className="w-4 h-4 text-[var(--status-ok)]" />
+          ) : (
+            <ShieldOff className="w-4 h-4 text-[var(--text-muted)]" />
+          )}
+          <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
+            {t.adblock.title}
+          </h3>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="p-1 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
+      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <p className="text-[11.5px] text-[var(--text-secondary)]">{t.adblock.subtitle}</p>
           <button
             type="button"
             onClick={toggleShieldGlobal}
-            className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium cursor-pointer transition-colors ${
+            className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium cursor-pointer transition-colors shrink-0 ${
               shield.globalEnabled
                 ? "bg-[var(--status-ok)] text-[#06140c]"
                 : "bg-[var(--bg-hover)] text-[var(--text-secondary)]"
@@ -81,7 +85,7 @@ export const ShieldPopover: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 mb-3">
+        <div className="grid grid-cols-2 gap-2">
           <div className="p-2.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)]">
             <div className="kova-num text-[18px] font-semibold text-[var(--text-primary)]">
               {(report?.blockedCount ?? activeTab?.blockedCount ?? 0).toLocaleString()}
@@ -99,7 +103,7 @@ export const ShieldPopover: React.FC = () => {
         </div>
 
         {domain && (
-          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] mb-3">
+          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)]">
             <div className="min-w-0 pr-2">
               <div dir="ltr" className="text-[12px] font-mono text-[var(--text-primary)] truncate">
                 {domain}
@@ -117,9 +121,7 @@ export const ShieldPopover: React.FC = () => {
                   : undefined
               }
               className={`h-7 px-2.5 rounded-lg text-[11.5px] font-medium shrink-0 cursor-pointer ${
-                domainWhitelisted
-                  ? ""
-                  : "bg-[var(--bg-hover)] text-[var(--text-primary)]"
+                domainWhitelisted ? "" : "bg-[var(--bg-hover)] text-[var(--text-primary)]"
               }`}
             >
               {domainWhitelisted ? t.adblock.enableSite : t.adblock.pauseSite}
@@ -127,13 +129,13 @@ export const ShieldPopover: React.FC = () => {
           </div>
         )}
 
-        <div className="mb-3">
+        <div>
           <div className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">
             {t.adblock.recent}
           </div>
-          <div className="max-h-32 overflow-y-auto rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
+          <div className="max-h-56 overflow-y-auto rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
             {report && report.recentDomains.length > 0 ? (
-              report.recentDomains.slice(0, 20).map((item, i) => (
+              report.recentDomains.slice(0, 30).map((item, i) => (
                 <div
                   key={`${item}-${i}`}
                   dir="ltr"
@@ -144,14 +146,14 @@ export const ShieldPopover: React.FC = () => {
                 </div>
               ))
             ) : (
-              <div className="px-3 py-3 text-[11.5px] text-[var(--text-muted)] text-center">
+              <div className="px-3 py-4 text-[11.5px] text-[var(--text-muted)] text-center">
                 {t.adblock.noneYet}
               </div>
             )}
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 pt-1">
           <button
             type="button"
             disabled={syncing}
@@ -185,6 +187,6 @@ export const ShieldPopover: React.FC = () => {
           </button>
         </div>
       </div>
-    </>
+    </aside>
   );
 };

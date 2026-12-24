@@ -9,6 +9,7 @@ mod kova_shield;
 mod models;
 mod shield_rules;
 mod state;
+mod updater;
 mod webview_manager;
 mod window_win32;
 
@@ -365,6 +366,13 @@ pub fn run() {
             commands::set_tab_sleep_minutes,
             commands::get_cached_favicon,
             commands::clear_favicon_cache,
+            // Floating Popup Menu & In-App Auto-Updater
+            commands::open_popup_menu,
+            commands::get_popup_menu_data,
+            commands::hide_popup_menu,
+            commands::emit_to_main,
+            commands::check_for_update,
+            commands::download_and_install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kova Browser application");

@@ -26,6 +26,7 @@ import type {
   TabUpdatedPayload,
   ThemeMode,
   UiLanguage,
+  UpdateInfo,
   UserscriptItem,
   Workspace,
   YouTubeFastPrefs,
@@ -113,6 +114,8 @@ interface KovaStore {
   qrModalUrl: string | null;
   toastMessage: { text: string; kind: "info" | "error" | "success" } | null;
   screenshotPreview: ScreenshotResult | null;
+  availableUpdate: UpdateInfo | null;
+  checkingUpdate: boolean;
 
   // Actions
   bootstrap: () => Promise<void>;
@@ -224,6 +227,9 @@ interface KovaStore {
   clearDownloads: () => Promise<void>;
   refreshUserscripts: () => Promise<void>;
   refreshExtensions: () => Promise<void>;
+  checkForUpdates: (manual?: boolean) => Promise<UpdateInfo | null>;
+  dismissUpdate: () => void;
+  snoozeUpdate: () => void;
 }
 
 let toastTimer: number | null = null;
@@ -305,6 +311,8 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   qrModalUrl: null,
   toastMessage: null,
   screenshotPreview: null,
+  availableUpdate: null,
+  checkingUpdate: false,
 
   showToast: (text, kind = "info") => {
     if (toastTimer !== null) clearTimeout(toastTimer);
@@ -451,6 +459,11 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
       } else {
         await get().createTab("kova://start");
       }
+
+      // Silent background update check ~3s after launch (never blocks startup)
+      window.setTimeout(() => {
+        get().checkForUpdates(false).catch(() => {});
+      }, 3000);
     } catch (err) {
       set({ initialized: true });
       get().showToast(`Startup error: ${String(err)}`, "error");
@@ -573,6 +586,66 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
           invoke<TabGroup[]>("get_tab_groups"),
         ]);
         set({ tabs, tabGroups: groups });
+      })
+    );
+
+    unlisteners.push(
+      await listen<{
+        action: string;
+        tabId?: string;
+        url?: string;
+        text?: string;
+        kind?: "info" | "error" | "success";
+      }>("popup-action", (e) => {
+        const p = e.payload;
+        const s = get();
+        switch (p.action) {
+          case "nav-back":
+            s.goBack(p.tabId);
+            break;
+          case "nav-forward":
+            s.goForward(p.tabId);
+            break;
+          case "tab-reload":
+            s.reloadTab(p.tabId);
+            break;
+          case "tab-duplicate":
+            if (p.tabId) s.duplicateTab(p.tabId);
+            break;
+          case "tab-pin":
+            if (p.tabId) s.togglePinTab(p.tabId);
+            break;
+          case "tab-mute":
+            if (p.tabId) s.toggleMuteTab(p.tabId);
+            break;
+          case "tab-sleep":
+            if (p.tabId) s.sleepTab(p.tabId);
+            break;
+          case "tab-reopen":
+            s.reopenClosedTab();
+            break;
+          case "tab-close-others":
+            if (p.tabId) s.closeOtherTabs(p.tabId);
+            break;
+          case "tab-close":
+            if (p.tabId) s.closeTab(p.tabId);
+            break;
+          case "open-url":
+            if (p.url) s.createTab(p.url);
+            break;
+          case "bookmark-page":
+            s.toggleCurrentBookmark();
+            break;
+          case "qr-code":
+            if (p.url) s.setQrModalUrl(p.url);
+            break;
+          case "devtools":
+            s.openDevTools(p.tabId);
+            break;
+          case "toast":
+            if (p.text) s.showToast(p.text, p.kind ?? "info");
+            break;
+        }
       })
     );
 
@@ -1364,5 +1437,46 @@ export const useKovaStore = create<KovaStore>((set, get) => ({
   refreshExtensions: async () => {
     const extensions = await invoke<ExtensionItem[]>("list_extensions").catch(() => []);
     set({ extensions });
+  },
+
+  checkForUpdates: async (manual = false) => {
+    set({ checkingUpdate: true });
+    try {
+      const info = await invoke<UpdateInfo>("check_for_update");
+      if (info.hasUpdate) {
+        let isSnoozed = false;
+        if (!manual) {
+          try {
+            const snoozeUntil = Number(localStorage.getItem("update_snooze_until") || "0");
+            const snoozedVer = localStorage.getItem("update_snoozed_version") || "";
+            if (snoozedVer === info.latestVersion && Date.now() < snoozeUntil) {
+              isSnoozed = true;
+            }
+          } catch {}
+        }
+        if (!isSnoozed) {
+          set({ availableUpdate: info });
+        }
+      }
+      return info;
+    } catch {
+      return null;
+    } finally {
+      set({ checkingUpdate: false });
+    }
+  },
+
+  dismissUpdate: () => set({ availableUpdate: null }),
+
+  snoozeUpdate: () => {
+    const upd = get().availableUpdate;
+    if (upd) {
+      try {
+        const until = Date.now() + 24 * 60 * 60 * 1000;
+        localStorage.setItem("update_snooze_until", String(until));
+        localStorage.setItem("update_snoozed_version", upd.latestVersion);
+      } catch {}
+    }
+    set({ availableUpdate: null });
   },
 }));

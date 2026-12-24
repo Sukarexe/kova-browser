@@ -9,6 +9,7 @@ import { VerticalSidebar } from "./components/chrome/VerticalSidebar";
 import { OverflowMenu } from "./components/chrome/OverflowMenu";
 import { StartPage } from "./components/startpage/StartPage";
 import { FindBar } from "./components/overlays/FindBar";
+import { UpdateBanner } from "./components/overlays/UpdateBanner";
 import { ContextMenu } from "./components/overlays/ContextMenu";
 import { PageContextMenu } from "./components/overlays/PageContextMenu";
 import { QrCodeModal } from "./components/overlays/QrCodeModal";
@@ -64,35 +65,10 @@ export function App() {
   const commandPaletteOpen = useKovaStore((s) => s.commandPaletteOpen);
   const bookmarksOpen = useKovaStore((s) => s.bookmarksOpen);
   const historyOpen = useKovaStore((s) => s.historyOpen);
-  const tabContextMenu = useKovaStore((s) => s.tabContextMenu);
-  const pageContextMenu = useKovaStore((s) => s.pageContextMenu);
-  const qrModalUrl = useKovaStore((s) => s.qrModalUrl);
-  const onboardingOpen = useKovaStore((s) => s.onboardingOpen);
-  const omniboxDropdownOpen = useKovaStore((s) => s.omniboxDropdownOpen);
+  const availableUpdate = useKovaStore((s) => s.availableUpdate);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const [draggingSplit, setDraggingSplit] = useState(false);
-
-  const anyOverlayOpen =
-    settingsOpen ||
-    downloadsOpen ||
-    shieldOpen ||
-    notesOpen ||
-    overflowOpen ||
-    commandPaletteOpen ||
-    bookmarksOpen ||
-    historyOpen ||
-    onboardingOpen ||
-    Boolean(tabContextMenu) ||
-    Boolean(pageContextMenu) ||
-    Boolean(qrModalUrl) ||
-    omniboxDropdownOpen ||
-    draggingSplit;
-
-  // Declarative single-source visibility sync (prevents stuck hidden child WebViews)
-  useEffect(() => {
-    invoke("set_overlay_visible", { visible: anyOverlayOpen }).catch(() => {});
-  }, [anyOverlayOpen]);
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -122,6 +98,7 @@ export function App() {
       raf = requestAnimationFrame(() => {
         const rect = el.getBoundingClientRect();
         if (rect.width < 50 || rect.height < 50) return;
+        // Put_IsVisible(false) strictly ONLY for Start Page / privacy blur / inactive tabs
         const shouldShowNative = !isStartPage && !privacyBlur;
         invoke("sync_viewport_bounds", {
           x: rect.left,
@@ -152,6 +129,14 @@ export function App() {
     bookmarksBarVisible,
     findBarOpen,
     splitView,
+    overflowOpen,
+    shieldOpen,
+    downloadsOpen,
+    notesOpen,
+    settingsOpen,
+    bookmarksOpen,
+    historyOpen,
+    availableUpdate,
   ]);
 
   const handleStartSplitDrag = (e: React.MouseEvent) => {
@@ -194,6 +179,7 @@ export function App() {
         <>
           <Titlebar />
           <BookmarksBar />
+          <UpdateBanner />
           <FindBar />
           {splitView && (
             <div className="h-[28px] px-3 flex items-center justify-between bg-[var(--bg-chrome)] border-b border-[var(--border-hairline)] text-[11.5px] shrink-0">
@@ -229,19 +215,6 @@ export function App() {
         <div
           ref={viewportRef}
           id="viewport-host"
-          onMouseDown={() => {
-            const s = useKovaStore.getState();
-            if (
-              !s.settingsOpen &&
-              !s.commandPaletteOpen &&
-              !s.bookmarksOpen &&
-              !s.historyOpen &&
-              !s.onboardingOpen &&
-              !s.qrModalUrl
-            ) {
-              s.closeAllPopovers();
-            }
-          }}
           className="relative flex-1 min-w-0 h-full overflow-hidden"
         >
           {isStartPage && !privacyBlur && <StartPage />}
@@ -279,16 +252,22 @@ export function App() {
             </div>
           )}
         </div>
+
+        {/* Docked side panels keep active webpage 100% live & visible (ZERO black screen!) */}
+        {!isHtmlFullscreen && (
+          <Suspense fallback={null}>
+            {overflowOpen && <OverflowMenu />}
+            {shieldOpen && <ShieldPopover />}
+            {downloadsOpen && <DownloadsPopover />}
+            {notesOpen && <NotesPopover />}
+            {(bookmarksOpen || historyOpen) && <BookmarksHistoryModal />}
+            {settingsOpen && <SettingsModal />}
+          </Suspense>
+        )}
       </div>
 
-      <OverflowMenu />
       <Suspense fallback={null}>
-        {shieldOpen && <ShieldPopover />}
-        {downloadsOpen && <DownloadsPopover />}
-        {notesOpen && <NotesPopover />}
         {commandPaletteOpen && <CommandPalette />}
-        {(bookmarksOpen || historyOpen) && <BookmarksHistoryModal />}
-        {settingsOpen && <SettingsModal />}
       </Suspense>
       <ContextMenu />
       <PageContextMenu />

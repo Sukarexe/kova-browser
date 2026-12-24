@@ -316,7 +316,7 @@ pub fn broadcast_yt_prefs(app: &AppHandle, state: &AppState) {
         .map(|q| q.iter().cloned().collect())
         .unwrap_or_default();
     for (label, webview) in app.webviews() {
-        if label == "main" || warm.iter().any(|w| w == &label) {
+        if label == "main" || label == "popup-menu" || warm.iter().any(|w| w == &label) {
             continue;
         }
         let _ = webview.eval(&js);
@@ -342,7 +342,7 @@ pub fn broadcast_search_prefs(app: &AppHandle, state: &AppState) {
         .map(|q| q.iter().cloned().collect())
         .unwrap_or_default();
     for (label, webview) in app.webviews() {
-        if label == "main" || warm.iter().any(|w| w == &label) {
+        if label == "main" || label == "popup-menu" || warm.iter().any(|w| w == &label) {
             continue;
         }
         let _ = webview.eval(&js);
@@ -1248,7 +1248,7 @@ fn attach_native_webview2_hooks(
             }
             stored_tokens.push(req_token);
 
-            // 3. HTML5 Fullscreen (exact physical GetClientRect bounds + bottom-right exit button safe)
+            // 3. HTML5 Fullscreen (clean default WebView2 behavior)
             let app_fs = app_for_com.clone();
             let core_fs = core.clone();
             let mut fs_token: i64 = 0;
@@ -1262,81 +1262,17 @@ fn attach_native_webview2_hooks(
                             }
                             let fs = is_fs.as_bool();
                             if let Some(state) = app_fs.try_state::<AppState>() {
-                                if fs {
-                                    if let Some(win) = app_fs.get_window("main") {
-                                        let was_max = win.is_maximized().unwrap_or(false);
-                                        if let Ok(mut g) = state.pre_fullscreen_maximized.lock() {
-                                            *g = was_max;
-                                        }
-                                        let _ = win.set_fullscreen(true);
-                                    }
-                                    if let Ok(mut g) = state.html_fullscreen.lock() {
-                                        *g = true;
-                                    }
-                                    state.set_overlay_active(false);
-                                    let _ = app_fs.emit_to("main", "html-fullscreen-changed", true);
-                                    let active_lbl = state.active_tab_id.lock().ok().and_then(|g| {
-                                        g.as_deref().and_then(|tid| {
-                                            state.tab_webview_labels.lock().ok().and_then(|m| m.get(tid).cloned())
-                                        })
-                                    });
-                                    if let Some(lbl) = active_lbl {
-                                        invalidate_webview_geometry_cache(&state, &lbl);
-                                    }
-                                    apply_fullscreen_physical_bounds(&app_fs, &state);
-                                    let app_recheck = app_fs.clone();
-                                    tauri::async_runtime::spawn(async move {
-                                        tokio::time::sleep(Duration::from_millis(120)).await;
-                                        let _ = app_recheck.clone().run_on_main_thread(move || {
-                                            if let Some(st) = app_recheck.try_state::<AppState>() {
-                                                if st.html_fullscreen.lock().map(|g| *g).unwrap_or(false) {
-                                                    apply_fullscreen_physical_bounds(&app_recheck, &st);
-                                                }
-                                            }
-                                        });
-                                    });
-                                } else {
-                                    if let Ok(mut g) = state.html_fullscreen.lock() {
-                                        *g = false;
-                                    }
-                                    let restore_max = state
-                                        .pre_fullscreen_maximized
-                                        .lock()
-                                        .map(|g| *g)
-                                        .unwrap_or(false);
-                                    if let Some(win) = app_fs.get_window("main") {
-                                        let _ = win.set_fullscreen(false);
-                                        if restore_max {
-                                            let _ = win.maximize();
-                                        }
-                                    }
-                                    let _ = app_fs.emit_to("main", "html-fullscreen-changed", false);
-                                    let active_lbl = state.active_tab_id.lock().ok().and_then(|g| {
-                                        g.as_deref().and_then(|tid| {
-                                            state.tab_webview_labels.lock().ok().and_then(|m| m.get(tid).cloned())
-                                        })
-                                    });
-                                    if let Some(lbl) = active_lbl {
-                                        invalidate_webview_geometry_cache(&state, &lbl);
-                                    }
-                                    let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
-                                    let visible =
-                                        state.viewport_visible.lock().map(|g| *g).unwrap_or(true);
-                                    apply_safe_viewport_bounds(&app_fs, &state, &bounds, visible);
-                                    let app_recheck = app_fs.clone();
-                                    tauri::async_runtime::spawn(async move {
-                                        tokio::time::sleep(Duration::from_millis(120)).await;
-                                        let _ = app_recheck.clone().run_on_main_thread(move || {
-                                            if let Some(st) = app_recheck.try_state::<AppState>() {
-                                                if !st.html_fullscreen.lock().map(|g| *g).unwrap_or(false) {
-                                                    let b = st.viewport.lock().map(|g| *g).unwrap_or_default();
-                                                    let v = st.viewport_visible.lock().map(|g| *g).unwrap_or(true);
-                                                    apply_safe_viewport_bounds(&app_recheck, &st, &b, v);
-                                                }
-                                            }
-                                        });
-                                    });
+                                if let Ok(mut g) = state.html_fullscreen.lock() {
+                                    *g = fs;
                                 }
+                                if let Some(win) = app_fs.get_window("main") {
+                                    let _ = win.set_fullscreen(fs);
+                                }
+                                let _ = app_fs.emit_to("main", "html-fullscreen-changed", fs);
+                                let bounds = state.viewport.lock().map(|g| *g).unwrap_or_default();
+                                let visible =
+                                    state.viewport_visible.lock().map(|g| *g).unwrap_or(true);
+                                apply_safe_viewport_bounds(&app_fs, &state, &bounds, visible);
                             }
                             Ok(())
                         },
@@ -2055,7 +1991,22 @@ fn attach_native_webview2_hooks(
                                         selection_text,
                                         page_uri,
                                     };
-                                    let _ = app_cm.emit_to("main", "page-context-menu", payload);
+                                    let app_pop = app_cm.clone();
+                                    let _ = app_cm.clone().run_on_main_thread(move || {
+                                        if let Some(st) = app_pop.try_state::<AppState>() {
+                                            let data = serde_json::json!({
+                                                "kind": "page",
+                                                "payload": payload,
+                                            });
+                                            let mut est_h: f64 = 340.0;
+                                            if payload.link_uri.is_some() { est_h += 68.0; }
+                                            if payload.kind == "image" && payload.source_uri.is_some() { est_h += 102.0; }
+                                            if payload.selection_text.is_some() { est_h += 68.0; }
+                                            if payload.is_editable { est_h += 136.0; }
+                                            let clamped_h = est_h.min(590.0);
+                                            open_floating_popup_menu(&app_pop, &st, data, 266.0, clamped_h);
+                                        }
+                                    });
                                 }
                                 Ok(())
                             },
@@ -3131,71 +3082,83 @@ fn set_webview_bounds_and_visibility(
     }
 }
 
-pub fn apply_fullscreen_physical_bounds(app: &AppHandle, state: &AppState) {
-    let active_lbl = state.active_tab_id.lock().ok().and_then(|g| {
-        g.as_deref().and_then(|tid| {
-            state
-                .tab_webview_labels
-                .lock()
-                .ok()
-                .and_then(|m| m.get(tid).cloned())
+pub fn open_floating_popup_menu(
+    app: &AppHandle,
+    state: &AppState,
+    data: serde_json::Value,
+    width_logical: f64,
+    height_logical: f64,
+) {
+    if let Ok(mut g) = state.popup_menu_data.lock() {
+        *g = Some(data.clone());
+    }
+    let scale = app
+        .get_window("main")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0)
+        .max(0.5);
+
+    let (cursor_x, cursor_y) = window_win32::get_cursor_screen_pos().unwrap_or((400, 300));
+    let (mon_x, mon_y, mon_w, mon_h) = app
+        .get_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            (p.x, p.y, s.width as i32, s.height as i32)
         })
-    });
-    let Some(win) = app.get_window("main") else {
-        return;
-    };
-    let (phys_w, phys_h) = window_win32::get_window_client_rect(&win).unwrap_or_else(|| {
-        let sz = win.inner_size().unwrap_or(tauri::PhysicalSize { width: 1920, height: 1080 });
-        (sz.width as i32, sz.height as i32)
-    });
-    if phys_w < 100 || phys_h < 100 {
+        .unwrap_or((0, 0, 1920, 1080));
+
+    let w_phys = (width_logical * scale).round() as i32;
+    let h_phys = (height_logical * scale).round() as i32;
+    let max_x = mon_x + mon_w - w_phys - 8;
+    let max_y = mon_y + mon_h - h_phys - 8;
+    let final_x = cursor_x.min(max_x).max(mon_x + 4);
+    let final_y = cursor_y.min(max_y).max(mon_y + 4);
+
+    if let Some(win) = app.get_webview_window("popup-menu") {
+        let _ = win.set_size(LogicalSize::new(width_logical, height_logical));
+        let _ = win.set_position(tauri::PhysicalPosition::new(final_x, final_y));
+        let _ = app.emit_to("popup-menu", "popup-menu-data", data);
+        let _ = win.show();
+        let _ = win.set_focus();
         return;
     }
 
-    for (label, webview) in app.webviews() {
-        if label == "main" {
-            continue;
-        }
-        let is_active = active_lbl.as_deref() == Some(label.as_str());
-        if is_active {
-            let _ = webview.show();
-            #[cfg(target_os = "windows")]
-            {
-                let _ = webview.with_webview(move |pwv| unsafe {
-                    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
-                    use windows::Win32::Foundation::{HWND, RECT};
-                    use windows::Win32::Graphics::Gdi::{
-                        InvalidateRect, RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE,
-                        RDW_UPDATENOW,
-                    };
-                    let ctrl = pwv.controller();
-                    let _ = ctrl.SetBounds(RECT {
-                        left: 0,
-                        top: 0,
-                        right: phys_w,
-                        bottom: phys_h,
-                    });
-                    let _ = ctrl.SetIsVisible(true);
-                    let _ = ctrl.NotifyParentWindowPositionChanged();
-                    let _ = ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-                    let mut parent = HWND::default();
-                    if ctrl.ParentWindow(&mut parent).is_ok() && !parent.0.is_null() {
-                        let _ = InvalidateRect(Some(parent), None, false);
-                        let _ = RedrawWindow(
-                            Some(parent),
-                            None,
-                            None,
-                            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
-                        );
-                    }
-                });
+    let built = tauri::WebviewWindowBuilder::new(
+        app,
+        "popup-menu",
+        WebviewUrl::App("index.html?popup=menu".into()),
+    )
+    .title("")
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .inner_size(width_logical, height_logical)
+    .position(final_x as f64 / scale, final_y as f64 / scale)
+    .visible(false)
+    .build();
+
+    if let Ok(win) = built {
+        let win_pos = tauri::PhysicalPosition::new(final_x, final_y);
+        let _ = win.set_position(win_pos);
+        let win_cb = win.clone();
+        win.on_window_event(move |ev| {
+            if let tauri::WindowEvent::Focused(false) = ev {
+                let _ = win_cb.hide();
             }
-            if let Ok(mut vc) = state.webview_visibility_cache.lock() {
-                vc.insert(label, true);
-            }
-        } else {
-            set_webview_bounds_and_visibility(state, &label, &webview, None, false);
-        }
+        });
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+pub fn hide_floating_popup_menu(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("popup-menu") {
+        let _ = win.hide();
     }
 }
 
@@ -3205,12 +3168,9 @@ pub fn apply_safe_viewport_bounds(
     bounds: &ViewportBounds,
     visible: bool,
 ) {
-    if state.html_fullscreen.lock().map(|g| *g).unwrap_or(false) {
-        apply_fullscreen_physical_bounds(app, state);
-        return;
-    }
-    let overlay_active = state.is_overlay_active();
-    let effective_visible = visible && !overlay_active;
+    // CRITICAL: NEVER hide the active webpage when popovers/context menus/panels are open.
+    // SetIsVisible(false) is strictly reserved for inactive background tabs and the Start Page.
+    let effective_visible = visible;
     let (safe_x, safe_y, safe_w, safe_h) = compute_safe_bounds(app, state, bounds);
 
     let active_tab_id = state.active_tab_id.lock().ok().and_then(|g| g.clone());
@@ -3249,7 +3209,7 @@ pub fn apply_safe_viewport_bounds(
             let right_w = (safe_w - left_w - gap).max(100.0);
 
             for (label, webview) in app.webviews() {
-                if label == "main" {
+                if label == "main" || label == "popup-menu" {
                     continue;
                 }
                 if left_lbl.as_deref() == Some(label.as_str()) {
@@ -3277,7 +3237,7 @@ pub fn apply_safe_viewport_bounds(
     }
 
     for (label, webview) in app.webviews() {
-        if label == "main" {
+        if label == "main" || label == "popup-menu" {
             continue;
         }
         let is_active = active_wv_label.as_deref() == Some(label.as_str());
@@ -3311,23 +3271,23 @@ pub fn handle_window_resized(app: &AppHandle, physical_w: u32, physical_h: u32) 
     let lh = (physical_h as f64) / scale;
 
     let is_fs = state.html_fullscreen.lock().map(|g| *g).unwrap_or(false);
-    if is_fs {
-        apply_fullscreen_physical_bounds(app, &state);
-        return;
-    }
-    let (sidebar_w, ai_w) = state
-        .chrome_layout
-        .lock()
-        .ok()
-        .map(|l| {
-            let sw = if l.layout_mode == "vertical" && !l.sidebar_collapsed {
-                240.0
-            } else {
-                0.0
-            };
-            (sw, 0.0)
-        })
-        .unwrap_or((0.0, 0.0));
+    let (sidebar_w, ai_w) = if is_fs {
+        (0.0, 0.0)
+    } else {
+        state
+            .chrome_layout
+            .lock()
+            .ok()
+            .map(|l| {
+                let sw = if l.layout_mode == "vertical" && !l.sidebar_collapsed {
+                    240.0
+                } else {
+                    0.0
+                };
+                (sw, 0.0)
+            })
+            .unwrap_or((0.0, 0.0))
+    };
     let top_h = state.min_chrome_height();
 
     let bounds = ViewportBounds {
@@ -3372,7 +3332,7 @@ pub fn apply_privacy_blur_to_webviews(app: &AppHandle, enabled: bool) {
         .and_then(|s| s.prewarmed_labels.lock().ok().map(|q| q.iter().cloned().collect()))
         .unwrap_or_default();
     for (label, webview) in app.webviews() {
-        if label == "main" || warm.iter().any(|w| w == &label) {
+        if label == "main" || label == "popup-menu" || warm.iter().any(|w| w == &label) {
             continue;
         }
         let _ = webview.eval(script);
@@ -3710,7 +3670,7 @@ pub fn load_extension_in_active_webviews(app: &AppHandle, ext: &crate::models::E
     #[cfg(target_os = "windows")]
     {
         for (label, wv) in app.webviews() {
-            if label == "main" {
+            if label == "main" || label == "popup-menu" {
                 continue;
             }
             let app_cb = app.clone();
@@ -3741,7 +3701,7 @@ pub fn set_extension_enabled_in_webviews(app: &AppHandle, wv_ext_id: &str, enabl
         use windows_core::{Interface, PWSTR};
 
         for (label, wv) in app.webviews() {
-            if label == "main" {
+            if label == "main" || label == "popup-menu" {
                 continue;
             }
             let target = wv_ext_id.to_string();
@@ -3795,7 +3755,7 @@ pub fn remove_extension_from_webviews(app: &AppHandle, wv_ext_id: &str) {
         use windows_core::{Interface, PWSTR};
 
         for (label, wv) in app.webviews() {
-            if label == "main" {
+            if label == "main" || label == "popup-menu" {
                 continue;
             }
             let target = wv_ext_id.to_string();

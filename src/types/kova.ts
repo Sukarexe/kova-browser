@@ -256,3 +256,24 @@ export interface TabHistoryEntry {
   url: string;
   title: string;
 }
+
+export interface UpdateInfo {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  releaseUrl: string;
+  notesPreview: string;
+  downloadUrl: string | null;
+  assetName: string | null;
+  assetSize: number;
+  isMsi: boolean;
+}
+
+export interface UpdateProgressPayload {
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number;
+  status: "downloading" | "installing" | "error";
+  error: string | null;
+}

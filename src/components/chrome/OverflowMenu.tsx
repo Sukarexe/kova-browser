@@ -13,6 +13,7 @@ import {
   PlusSquare,
   Settings,
   StickyNote,
+  X,
   Zap,
 } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
@@ -44,17 +45,25 @@ export const OverflowMenu: React.FC = () => {
   if (!open) return null;
 
   const itemCls =
-    "w-full flex items-center justify-between gap-3 px-3 py-1.5 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded-lg transition-colors cursor-pointer text-start";
+    "w-full flex items-center justify-between gap-3 px-3 py-2 text-[12.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded-lg transition-colors cursor-pointer text-start";
 
   return (
-    <>
-      <div className="fixed inset-0 z-[998]" onClick={() => setOpen(false)} />
-      <div
-        data-no-drag="true"
-        onMouseDown={(e) => e.stopPropagation()}
-        style={{ boxShadow: "var(--shadow-popover)" }}
-        className="absolute right-2 top-[42px] z-[999] w-[268px] rounded-xl bg-[var(--bg-popover)] backdrop-blur-md border border-[var(--border-popover)] p-1.5"
-      >
+    <aside
+      data-no-drag="true"
+      className="w-[276px] h-full shrink-0 bg-[var(--bg-surface)] border-s border-[var(--border-hairline)] flex flex-col overflow-hidden"
+    >
+      <div className="h-11 px-3.5 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0">
+        <span className="text-[13px] font-semibold text-[var(--text-primary)]">{t.toolbar.menu}</span>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="p-1 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
         <button
           type="button"
           className={itemCls}
@@ -67,7 +76,7 @@ export const OverflowMenu: React.FC = () => {
             <PlusSquare className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
             {t.menu.newPrivate}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+N</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+N</span>
         </button>
 
         <button
@@ -82,7 +91,7 @@ export const OverflowMenu: React.FC = () => {
             <Columns2 className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
             {t.menu.splitView}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+S</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+S</span>
         </button>
 
         <button
@@ -97,10 +106,10 @@ export const OverflowMenu: React.FC = () => {
             <Command className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
             {t.menu.commandPalette}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+K</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+K</span>
         </button>
 
-        <div className="my-1 border-t border-[var(--border-hairline)]" />
+        <div className="my-1.5 border-t border-[var(--border-hairline)]" />
 
         <button
           type="button"
@@ -114,7 +123,7 @@ export const OverflowMenu: React.FC = () => {
             <BookOpen className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
             {t.menu.readerMode}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+R</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+R</span>
         </button>
 
         <button
@@ -145,7 +154,7 @@ export const OverflowMenu: React.FC = () => {
           </span>
         </button>
 
-        <div className="my-1 border-t border-[var(--border-hairline)]" />
+        <div className="my-1.5 border-t border-[var(--border-hairline)]" />
 
         <button
           type="button"
@@ -159,7 +168,7 @@ export const OverflowMenu: React.FC = () => {
             <Bookmark className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
             {t.menu.bookmarksBar}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+B</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+Shift+B</span>
         </button>
 
         <button type="button" className={itemCls} onClick={() => setBookmarksOpen(true)}>
@@ -167,7 +176,7 @@ export const OverflowMenu: React.FC = () => {
             <Bookmark className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
             {t.menu.bookmarks}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+B</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+B</span>
         </button>
 
         <button type="button" className={itemCls} onClick={() => setHistoryOpen(true)}>
@@ -175,7 +184,7 @@ export const OverflowMenu: React.FC = () => {
             <History className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
             {t.menu.history}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+H</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+H</span>
         </button>
 
         <button type="button" className={itemCls} onClick={() => setDownloadsOpen(true)}>
@@ -183,7 +192,7 @@ export const OverflowMenu: React.FC = () => {
             <Download className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
             {t.menu.downloads}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+J</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+J</span>
         </button>
 
         <button type="button" className={itemCls} onClick={() => setNotesOpen(true)}>
@@ -193,7 +202,7 @@ export const OverflowMenu: React.FC = () => {
           </span>
         </button>
 
-        <div className="my-1 border-t border-[var(--border-hairline)]" />
+        <div className="my-1.5 border-t border-[var(--border-hairline)]" />
 
         <button
           type="button"
@@ -228,7 +237,7 @@ export const OverflowMenu: React.FC = () => {
             <Code2 className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
             {t.menu.devTools}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">F12</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">F12</span>
         </button>
 
         <button type="button" className={itemCls} onClick={() => openSettings("general")}>
@@ -236,9 +245,9 @@ export const OverflowMenu: React.FC = () => {
             <Settings className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.6} />
             {t.menu.settings}
           </span>
-          <span className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+,</span>
+          <span dir="ltr" className="text-[10.5px] font-mono text-[var(--text-muted)]">Ctrl+,</span>
         </button>
       </div>
-    </>
+    </aside>
   );
 };

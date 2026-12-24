@@ -45,15 +45,10 @@ export const BookmarksHistoryModal: React.FC = () => {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[1500] bg-black/60 flex items-center justify-center p-4"
-      onClick={closeAll}
+    <aside
+      data-no-drag="true"
+      className="w-[min(520px,55vw)] h-full shrink-0 bg-[var(--bg-surface)] border-s border-[var(--border-strong)] flex flex-col overflow-hidden"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{ boxShadow: "var(--shadow-popover)" }}
-        className="w-full max-w-[680px] h-[72vh] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] flex flex-col overflow-hidden"
-      >
         <div className="px-4 h-12 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0">
           <div className="flex items-center gap-2">
             <button
@@ -179,7 +174,6 @@ export const BookmarksHistoryModal: React.FC = () => {
                 </div>
               ))}
         </div>
-      </div>
-    </div>
+    </aside>
   );
 };

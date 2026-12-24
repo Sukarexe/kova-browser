@@ -1,4 +1,5 @@
 import React, { useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Globe, Lock, Plus, Volume2, VolumeX, X } from "lucide-react";
 import { useKovaStore } from "../../store/useKovaStore";
 import { useT } from "../../i18n/translations";
@@ -177,7 +178,24 @@ export const TabStrip: React.FC<{ compact?: boolean }> = ({ compact = false }) =
           onActivate={activateTab}
           onClose={closeTab}
           onToggleMute={toggleMuteTab}
-          onContextMenu={(tabId, x, y) => setTabContextMenu({ tabId, x, y })}
+          onContextMenu={(tabId, _x, _y) => {
+            const tb = tabs.find((item) => item.id === tabId);
+            if (!tb) return;
+            invoke("open_popup_menu", {
+              data: {
+                kind: "tab",
+                payload: {
+                  tabId: tb.id,
+                  isPinned: tb.isPinned,
+                  isMuted: tb.isMuted,
+                },
+              },
+              width: 228,
+              height: 298,
+            }).catch(() => {
+              setTabContextMenu({ tabId, x: _x, y: _y });
+            });
+          }}
         />
       ))}
 

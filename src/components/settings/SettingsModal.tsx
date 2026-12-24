@@ -95,6 +95,9 @@ export const SettingsModal: React.FC = () => {
   const refreshExtensions = useKovaStore((s) => s.refreshExtensions);
   const refreshUserscripts = useKovaStore((s) => s.refreshUserscripts);
   const showToast = useKovaStore((s) => s.showToast);
+  const checkForUpdates = useKovaStore((s) => s.checkForUpdates);
+  const checkingUpdate = useKovaStore((s) => s.checkingUpdate);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
 
   // Local sub-tab states
   const [defaultBrowser, setDefaultBrowser] = useState<DefaultBrowserStatus | null>(null);
@@ -142,15 +145,10 @@ export const SettingsModal: React.FC = () => {
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[1500] bg-black/65 flex items-center justify-center p-4"
-      onClick={close}
+    <aside
+      data-no-drag="true"
+      className="w-[min(740px,68vw)] h-full shrink-0 bg-[var(--bg-surface)] border-s border-[var(--border-strong)] flex overflow-hidden"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{ boxShadow: "var(--shadow-popover)" }}
-        className="w-full max-w-[880px] h-[78vh] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] flex overflow-hidden"
-      >
         {/* Left Nav Rail */}
         <div className="w-[210px] shrink-0 bg-[var(--bg-chrome)] border-r border-[var(--border-hairline)] p-3 flex flex-col">
           <div className="px-2.5 py-2 mb-2">
@@ -403,6 +401,45 @@ export const SettingsModal: React.FC = () => {
                       ))}
                     </div>
                   </div>
+                </section>
+
+                {/* About & Updates */}
+                <section className="p-4 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                        {t.settings.aboutTitle}
+                      </h3>
+                      <p dir="ltr" className="text-[11.5px] font-mono text-[var(--text-secondary)]">
+                        Kova Browser v{appVersion}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={checkingUpdate}
+                      onClick={async () => {
+                        setUpdateMsg(null);
+                        const info = await checkForUpdates(true);
+                        if (!info) {
+                          setUpdateMsg(t.settings.updateCheckError);
+                        } else if (!info.hasUpdate) {
+                          setUpdateMsg(`${t.settings.upToDate} (v${appVersion})`);
+                        } else {
+                          setUpdateMsg(`${t.updater.title}: v${info.latestVersion}`);
+                        }
+                      }}
+                      style={{ backgroundColor: "var(--accent)", color: "var(--accent-ink)" }}
+                      className="h-8 px-3 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? "animate-spin" : ""}`} />
+                      <span>
+                        {checkingUpdate ? t.settings.checkingUpdates : t.settings.checkUpdates}
+                      </span>
+                    </button>
+                  </div>
+                  {updateMsg && (
+                    <p className="text-[12px] text-[var(--text-secondary)]">{updateMsg}</p>
+                  )}
                 </section>
               </>
             )}
@@ -1171,7 +1208,6 @@ export const SettingsModal: React.FC = () => {
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </aside>
   );
 };

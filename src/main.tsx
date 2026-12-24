@@ -8,6 +8,7 @@ import "@fontsource/ibm-plex-sans-arabic/600.css";
 import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import App from "./App";
+import { PopupMenuWindow } from "./components/overlays/PopupMenuWindow";
 
 // One-time v2.0.6 Sky Blue migration + synchronous first-paint finish/grain apply
 try {
@@ -36,8 +37,12 @@ try {
   document.documentElement.dir = "ltr";
 }
 
+const isPopupMenu =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("popup") === "menu";
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    {isPopupMenu ? <PopupMenuWindow /> : <App />}
   </React.StrictMode>
 );

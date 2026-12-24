@@ -21,6 +21,7 @@ use crate::models::{
     YouTubeFastPrefs,
 };
 use crate::state::AppState;
+use crate::updater::{self, UpdateInfo};
 use crate::webview_manager;
 use crate::window_win32;
 
@@ -152,21 +153,10 @@ pub fn set_window_theme(
 pub fn set_overlay_visible(
     app: AppHandle,
     state: State<'_, AppState>,
-    visible: bool,
+    _visible: bool,
 ) -> Result<(), String> {
-    state.set_overlay_active(visible);
-    if !visible {
-        if let Some(tid) = state.active_tab_id.lock().ok().and_then(|g| g.clone()) {
-            if let Some(lbl) = state
-                .tab_webview_labels
-                .lock()
-                .ok()
-                .and_then(|m| m.get(&tid).cloned())
-            {
-                webview_manager::invalidate_webview_geometry_cache(&state, &lbl);
-            }
-        }
-    }
+    // Active webpage must stay 100% visible behind popovers/context menus/panels.
+    state.set_overlay_active(false);
     sync_active_webview_visibility(&app, &state)
 }
 
@@ -1338,7 +1328,7 @@ pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Re
 }
 
 fn compute_performance_stats(app: &AppHandle, state: &AppState) -> Result<PerformanceStats, String> {
-    let active_webviews = app.webviews().keys().filter(|k| *k != "main").count();
+    let active_webviews = app.webviews().keys().filter(|k| *k != "main" && *k != "popup-menu").count();
     let (total_tabs, sleeping_tabs) = {
         let tabs = state.tabs.lock().map_err(|e| e.to_string())?;
         let sleeping = tabs.values().filter(|t| t.is_sleeping).count();
@@ -1749,4 +1739,72 @@ pub async fn get_cached_favicon(
 #[tauri::command]
 pub fn clear_favicon_cache(state: State<'_, AppState>) -> Result<(), String> {
     favicon_cache::clear_all_cached_favicons(&state.app_data_dir, &state.db)
+}
+
+// =============================================================================
+// Floating Popup Menu Window (keeps active webpage 100% visible behind menus)
+// =============================================================================
+
+#[tauri::command]
+pub fn open_popup_menu(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    data: serde_json::Value,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    webview_manager::open_floating_popup_menu(&app, &state, data, width, height);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_popup_menu_data(state: State<'_, AppState>) -> Result<Option<serde_json::Value>, String> {
+    state
+        .popup_menu_data
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn hide_popup_menu(app: AppHandle) -> Result<(), String> {
+    webview_manager::hide_floating_popup_menu(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn emit_to_main(app: AppHandle, event: String, payload: serde_json::Value) -> Result<(), String> {
+    use tauri::Emitter;
+    app.emit_to("main", &event, payload).map_err(|e| e.to_string())
+}
+
+// =============================================================================
+// In-App Auto-Updater (GitHub Releases Latest, zero server/signing required)
+// =============================================================================
+
+#[tauri::command]
+pub async fn check_for_update() -> Result<UpdateInfo, String> {
+    updater::check_for_update().await
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: String,
+    is_msi: bool,
+) -> Result<(), String> {
+    updater::download_and_launch_update(&app, download_url, asset_name, is_msi).await?;
+    state.flush_db_writes();
+    for (label, wv) in app.webviews() {
+        if label != "main" {
+            let _ = wv.close();
+        }
+    }
+    if let Some(win) = app.get_window("main") {
+        let _ = win.destroy();
+    }
+    app.exit(0);
+    Ok(())
 }

@@ -354,25 +354,18 @@ pub fn purge_working_set() {
     }
 }
 
-pub fn get_window_client_rect(window: &Window) -> Option<(i32, i32)> {
+pub fn get_cursor_screen_pos() -> Option<(i32, i32)> {
     #[cfg(target_os = "windows")]
     {
-        use windows::Win32::Foundation::RECT;
-        use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
-        let hwnd = window.hwnd().ok()?;
-        let mut rect = RECT::default();
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        let mut pt = POINT::default();
         unsafe {
-            if GetClientRect(hwnd, &mut rect).is_ok() {
-                let w = rect.right - rect.left;
-                let h = rect.bottom - rect.top;
-                if w > 0 && h > 0 {
-                    return Some((w, h));
-                }
+            if GetCursorPos(&mut pt).is_ok() {
+                return Some((pt.x, pt.y));
             }
         }
     }
-    #[cfg(not(target_os = "windows"))]
-    let _ = window;
     None
 }
 
